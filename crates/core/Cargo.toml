@@ -1,0 +1,30 @@
+[package]
+name = "vector-core"
+version = "2.0.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] } # game settings files are written back exactly as they were
+indexmap = { version = "2", features = ["serde"] }
+winreg = "0.55"
+base64 = "0.22"
+windows-numerics = "0.3"
+
+[dependencies.windows]
+version = "0.62.2"
+features = [
+  "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_WiFi", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem",
+  "Win32_System_Com", "Win32_System_Diagnostics_Etw", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_Ioctl", "Win32_System_IO",
+  "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Power",
+  "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RestartManager", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_SystemServices",
+  "Win32_System_Threading", "Win32_System_Time", "Win32_System_Variant", "Win32_System_Wmi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_System_Ole",
+  "Win32_Media_Audio", "Win32_System_Com_StructuredStorage",
+  "Win32_UI_Accessibility",
+  "Win32_Graphics_Dwm",
+  "ApplicationModel", "Management_Deployment", "Storage", "System",
+]
