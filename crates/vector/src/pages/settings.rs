@@ -2,7 +2,7 @@
 use crate::{app::*, ui::*};
 use gpui::{prelude::*, *};
 use std::collections::BTreeSet;
-use vector_core::engine::{activity, fps::Stats, maintenance, names, overlay::{self, Tone}};
+use vector_core::engine::{activity, fps::Stats, host, maintenance, names, now, overlay::{self, Tone}};
 use vector_core::settings::{self, Corner, Density, Engine, Schedule, Settings, Strength};
 use vector_core::system::cleaner;
 
@@ -29,9 +29,8 @@ impl Vector {
 
     pub fn settings(&mut self, cx: &mut Context<Self>) -> Div {
         let tabs = div().row().flex_wrap().gap(r(2.)).mb(r(22.)).ml(r(-10.)).children(TABS.iter().map(|(t, name)| {
-            let (t, here) = (*t, *t == self.tab);
-            div().id(*name).role(Role::Tab).aria_label(*name).aria_selected(here).tab_index(0).h(r(30.)).px(r(10.)).row().rounded(r(CONTROL)).medium().border_1().border_color(fade(LINE, 0.)).focus_visible(|s| s.border_color(LINE_STRONG))
-                .text_color(if here { TEXT } else { SOFT }).when(here, |d| d.bg(ACTIVE)).when(!here, |d| d.hover(|s| s.bg(HOVER))).on_click(cx.listener(move |me, _, _, cx| { me.tab = t; cx.notify(); })).child(*name)
+            let t = *t;
+            tab(*name, *name, None, t == self.tab, act(cx, move |me, cx| { me.tab = t; cx.notify(); }))
         }));
         let body = match self.tab {
             Tab::General => self.general(cx), Tab::Engine => self.engine_tab(cx), Tab::Playing => self.playing(cx), Tab::Overlay => self.overlay_tab(cx),
@@ -54,7 +53,10 @@ impl Vector {
         const HOW: [(Strength, &str); 3] = [(Strength::Gentle, "Only steps in when an app is clearly in the way."), (Strength::Normal, "Keeps background apps calm whenever you're doing something."), (Strength::Strong, "Holds everything back except the app you're using.")];
         let at = WHEN.iter().position(|e| *e == self.s.engine).unwrap_or(2);
         let how = HOW.iter().position(|e| e.0 == self.s.strength).unwrap_or(1);
-        let page = div().col().child(setting("When it works", "The engine runs quietly in the background and uses almost nothing itself.", segmented("when", &["Off", "Gaming", "Always"], at, pick(cx, |me, i: usize, cx| me.set_engine(WHEN[i], cx)))));
+        let paused = self.engine.as_ref().map_or(0, |e| e.paused_until - now());
+        let page = div().col().when(paused > 0, |d| d.child(div().row().gap(r(10.)).mb(r(16.)).child(note(WARN, "pause", format!("The engine is paused for another {} min.", (paused + 59) / 60)).flex_1())
+            .child(button("resume", "Resume").on(act(cx, |me, cx| { host::resume(); if let Some(e) = &mut me.engine { e.paused_until = 0; } cx.notify(); })))));
+        let page = page.child(setting("When it works", "The engine runs quietly in the background and uses almost nothing itself.", segmented("when", &["Off", "Gaming", "Always"], at, pick(cx, |me, i: usize, cx| me.set_engine(WHEN[i], cx)))));
         if self.s.engine == Engine::Off { return page; }
         let (never, ignored) = (self.s.never_touch.clone(), self.s.ignored_heavy.len());
         page.child(setting("Strength", HOW[how].1, segmented("how", &["Gentle", "Normal", "Strong"], how, pick(cx, |me, i: usize, cx| me.set(cx, move |s| s.strength = HOW[i].0)))))
@@ -106,8 +108,8 @@ impl Vector {
             .child(setting("Corner", "", select("corner", CORNERS.iter().map(|c| c.1.into()).collect(), at, pick(cx, |me, i: usize, cx| me.set(cx, move |s| s.overlay.corner = CORNERS[i].0)))))
             .child(setting("Size", "", slider("scale", "Size", o.scale, 80..=160, 10, "%", pick(cx, |me, v: u32, cx| me.set(cx, move |s| s.overlay.scale = v)))))
             .child(setting("Background", "", slider("opacity", "Background", o.opacity, 0..=100, 5, "%", pick(cx, |me, v: u32, cx| me.set(cx, move |s| s.overlay.opacity = v)))))
-            .child(setting("Distance from the edge", "", slider("margin", "Distance from the edge", o.margin, 0..=60, 2, " px", pick(cx, |me, v: u32, cx| me.set(cx, move |s| s.overlay.margin = v))))).mb(r(30.))
-            .child(section("What it shows")
+            .child(setting("Distance from the edge", "", slider("margin", "Distance from the edge", o.margin, 0..=60, 2, " px", pick(cx, |me, v: u32, cx| me.set(cx, move |s| s.overlay.margin = v)))))
+            .child(section("What it shows").mt(r(34.))
                 .child(self.toggle("o-low", "Lowest frame rate", "How it feels in the worst moments (1% low).", |s| &mut s.overlay.low, cx))
                 .child(self.toggle("o-ft", "Time per frame", "", |s| &mut s.overlay.frametime, cx))
                 .child(self.toggle("o-gpu", "Graphics load", "", |s| &mut s.overlay.gpu, cx))
@@ -137,7 +139,7 @@ impl Vector {
                 me.busy.remove("maintenance");
                 me.s.last_maintenance = s.last_maintenance;
                 me.toast(if o.freed > 0 { format!("Cleaned up {}", bytes(o.freed)) } else { "Everything was already clean".into() }, cx);
-                me.rescan(cx);
+                me.refresh(cx);
             });
         })))).mb(r(30.));
         page.child(section("What gets cleaned").mt(r(34.)).children(cleaner::categories().iter().map(|c| {
@@ -153,10 +155,20 @@ impl Vector {
         let me = cx.entity();
         let relook = move |change: Box<dyn Fn(&mut Settings) + Send>, w: &mut Window, cx: &mut App| me.update(cx, |me, cx| { me.set(cx, move |s| change(s)); me.look(w, cx); });
         let (r1, r2) = (relook.clone(), relook);
+        const KEYS: [(&str, &[&str]); 6] = [("Open a page, in the order of the list on the left", &["Ctrl", "1 to 9"]), ("Go back, also with the mouse's back button", &["Alt", "←"]), ("Settings", &["Ctrl", ","]),
+            ("Check everything on the page again", &["F5"]), ("Move through buttons and switches", &["Tab"]), ("Close a question or a game's page", &["Esc"])];
         div().col()
             .child(setting("Size", "Makes everything in the window bigger or smaller.", segmented("size", &["Small", "Normal", "Large", "Larger"], size, move |i, w, cx| r1(Box::new(move |s| s.text_size = SIZES[i]), w, cx))))
             .child(setting("Spacing", "How close things sit.", segmented("room", &["Compact", "Normal", "Roomy"], room, pick(cx, |me, i: usize, cx| me.set(cx, move |s| s.density = ROOM[i])))))
-            .child(setting("Animations", "Turn off if you'd rather have everything happen right away.", switch("anim", "Animations", self.s.animations, move |on, w, cx| r2(Box::new(move |s| s.animations = on), w, cx))))
+            .child(setting("Animations", "Turn off if you'd rather have everything happen right away.", switch("anim", "Animations", self.s.animations, move |on, w, cx| r2(Box::new(move |s| s.animations = on), w, cx))).mb(r(30.)))
+            .child(section("Keyboard").child(rows_box().children(KEYS.iter().enumerate().map(|(i, (what, keys))| item(("key", i), 42.).child(div().flex_1().min_w_0().child(*what)).child(div().row().gap(r(4.)).children(keys.iter().map(|k| key(k))))))))
+    }
+
+    /// What helps to find a problem. Shown to nobody until you paste it somewhere.
+    fn details(&self) -> String {
+        let i = self.info.clone().unwrap_or_default();
+        let crash = std::fs::read_to_string(settings::data_dir().join("crash.txt")).map(|c| c.lines().take(4).collect::<Vec<_>>().join("\r\n")).unwrap_or_else(|_| "none".into());
+        format!("Vector {}\r\n{}\r\n{}\r\n{}, {}, {} GB memory\r\nEngine: {:?}, running: {}\r\nLast crash: {crash}", vector_core::VERSION, i.windows, i.model, i.cpu, i.gpus.join(", "), i.memory_gb, self.s.engine, self.engine.is_some())
     }
 
     fn about(&mut self, cx: &mut Context<Self>) -> Div {
@@ -175,7 +187,8 @@ impl Vector {
             .child(setting("Updates", text, control))
             .child(self.toggle("auto-upd", "Look for updates by itself", "Asks GitHub once when you open Vector. Nothing about you or your PC is sent.", |s| &mut s.check_updates, cx))
             .child(setting("Source code", "Vector is open. Anyone can read what it does.", link("src", "GitHub", repo.clone())))
-            .child(setting("Report a problem", "", link("bug", "Open an issue", format!("{repo}/issues"))))
+            .child(setting("Report a problem", "Copy the details first and paste them in. They say which version, Windows and PC this is, and nothing is sent by itself.", div().row().gap(r(8.))
+                .child(button("details", "Copy details").icon("copy").on(act(cx, |me, cx| { cx.write_to_clipboard(ClipboardItem::new_string(me.details())); me.toast("Copied. Paste it in your report.", cx); }))).child(link("bug", "Open an issue", format!("{repo}/issues/new")))))
             .child(setting("Vector's files", "Your settings and everything needed to undo.", button("data", "Open folder").icon("folder-open").on(|_, cx| cx.reveal_path(&settings::data_dir().join("config.json")))))
             .child(div().mt(r(22.)).small().text_color(FAINT).child("Made with Rust and GPUI. Icons by Lucide, typeface Inter by Rasmus Andersson."))
     }

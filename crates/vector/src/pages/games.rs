@@ -43,13 +43,14 @@ impl Vector {
                 let Some(p) = p.into_iter().next() else { return };
                 if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) { return me.fail("Pick the game's .exe file.", cx); }
                 me.set(cx, move |s| if !s.custom_games.contains(&p) { s.custom_games.push(p.clone()) });
-                me.load_games(cx);
+                me.load_games(false, cx);
             });
         }).detach();
     }
 
     pub fn open_game(&mut self, g: &Game, cx: &mut Context<Self>) {
         self.game = Some(g.id.clone());
+        self.scroll.remove("one-game"); // a game always opens at the top
         self.tuning = None;
         cx.notify();
         let g = g.clone();
@@ -58,7 +59,7 @@ impl Vector {
 
     fn play(&mut self, g: Game, cx: &mut Context<Self>) {
         self.toast(format!("Starting {}", g.name), cx);
-        self.load(cx, move || games::launch(&g).map_err(|e| format!("{e:#}")), |me, r, cx| if let Err(e) = r { me.fail(format!("The game didn't start: {e}"), cx) });
+        self.load(cx, move || games::launch(&g).map_err(|e| vector_core::plain_error(&e)), |me, r, cx| if let Err(e) = r { me.fail(format!("The game didn't start: {e}"), cx) });
     }
 
     pub fn games_page(&mut self, cx: &mut Context<Self>) -> Div {
@@ -71,19 +72,21 @@ impl Vector {
         let playing = self.engine.as_ref().and_then(|e| e.playing.as_ref()).map(|p| p.exe.to_lowercase());
         let mut list: Vec<Game> = all.clone();
         list.sort_by_key(|g| (!self.s.favorites.contains(&g.id), std::cmp::Reverse(g.last_played.unwrap_or(0)), g.name.to_lowercase()));
-        div().grid().grid_cols(5).gap(r(16.)).children(list.into_iter().map(|g| {
+        // As many as fit at a good size: three in a small window, six in a large one.
+        let cols = (((self.room - 212. - 56.).min(1024.) + 16.) / 176.).clamp(3., 6.) as u16;
+        div().grid().grid_cols(cols).gap(r(16.)).children(list.into_iter().map(|g| {
             let fav = self.s.favorites.contains(&g.id);
             let live = playing.is_some() && g.exe.as_deref().map(exe_key) == playing;
             let group = SharedString::from(format!("g-{}", g.id));
             let (g1, g2, id) = (g.clone(), g.clone(), g.id.clone());
-            div().id(group.clone()).group(group.clone()).role(Role::Button).aria_label(g.name.clone()).tab_index(0).col().min_w_0().on_click(cx.listener(move |me, _, _, cx| me.open_game(&g1, cx)))
+            stop(group.clone(), div().id(group.clone()).group(group.clone()).role(Role::Button).aria_label(g.name.clone()).col().min_w_0().p(r(3.)).m(r(-4.)).border_1().border_color(fade(LINE, 0.)).rounded(r(CARD + 4.)).focus_visible(|s| s.border_color(FOCUS)).on_click(cx.listener(move |me, _, _, cx| me.open_game(&g1, cx)))
                 .child(div().relative().w_full().aspect_ratio(2. / 3.).rounded(r(CARD)).bg(RAISED).border_1().border_color(LINE).group_hover(group.clone(), |s| s.border_color(fade(TEXT, 0.3)))
                     .child(poster(&g, 26.))
                     .child(div().absolute().top(r(6.)).right(r(6.)).rounded(r(CONTROL)).bg(rgba(0x0e0f11cc)).when(!fav, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                         .child(icon_button(SharedString::from(format!("fav-{id}")), "star", if fav { "Remove from favourites" } else { "Add to favourites" }).on(act(cx, move |me, cx| { let id = id.clone(); me.set(cx, move |s| if !s.favorites.remove(&id) { s.favorites.insert(id.clone()); }) }))))
                     .child(div().absolute().bottom(r(8.)).left(r(8.)).invisible().group_hover(group.clone(), |s| s.visible()).child(button(SharedString::from(format!("play-{}", g.id)), "Play").primary().icon("play").on(act(cx, move |me, cx| me.play(g2.clone(), cx))))))
                 .child(div().mt(r(8.)).medium().truncate().child(g.name.clone()))
-                .child(div().small().truncate().text_color(if live { LIVE } else { FAINT }).child(if live { "Playing now".into() } else { played(&g) }))
+                .child(div().small().truncate().text_color(if live { LIVE } else { FAINT }).child(if live { "Playing now".into() } else { played(&g) })))
         }))
     }
 
@@ -97,7 +100,7 @@ impl Vector {
             put(me, on);
             cx.notify();
             let (exe, key) = (exe.clone(), exe_key(&exe));
-            me.load(cx, move || match id { "gpu" => games::set_gpu_high(&exe, on), "cpu" => games::set_cpu_high(&key, on), _ => games::set_net_priority(&key, on) }.map_err(|e| format!("{e:#}")),
+            me.load(cx, move || match id { "gpu" => games::set_gpu_high(&exe, on), "cpu" => games::set_cpu_high(&key, on), _ => games::set_net_priority(&key, on) }.map_err(|e| vector_core::plain_error(&e)),
                 move |me, r, cx| if let Err(e) = r { put(me, !on); me.fail(format!("That didn't work: {e}"), cx) });
         })))
     }
@@ -112,7 +115,14 @@ impl Vector {
                 .child(div().display(26.).child(g.name.clone())).child(div().text_color(SOFT).mt(r(4.)).child(if about == g.launcher { about } else { format!("{}, {}", g.launcher, about.to_lowercase()) }))
                 .child(div().row().gap(r(8.)).mt(r(18.)).child(button("play", "Play").primary().big().icon("play").on(act(cx, move |me, cx| me.play(g1.clone(), cx))))
                     .child(button("folder", "Open folder").big().icon("folder-open").on(act(cx, move |_, cx| cx.reveal_path(&dir))))
-                    .when(custom, |d| d.child(button("remove", "Remove").big().ghost().on(act(cx, move |me, cx| { let exe = exe.clone(); me.set(cx, move |s| s.custom_games.retain(|c| Some(c) != exe.as_ref())); me.game = None; me.load_games(cx); }))))));
+                    .when(custom, |d| d.child(button("remove", "Remove from list").big().ghost().on(act(cx, move |me, cx| {
+                        let Some(exe) = exe.clone() else { return };
+                        let back = exe.clone();
+                        me.set(cx, move |s| s.custom_games.retain(|c| *c != exe));
+                        me.game = None;
+                        me.load_games(false, cx);
+                        me.offer("Taken off the list. The game itself is still there.", "Undo", move |me, cx| { let e = back.clone(); me.set(cx, move |s| if !s.custom_games.contains(&e) { s.custom_games.push(e.clone()) }); me.load_games(false, cx); }, cx);
+                    }))))));
         let Some(exe) = &g.exe else { return div().col().child(head).child(note(SOFT, "info", "Start the game once, then Vector knows which file to tune.")) };
         let Some(t) = &self.tuning else { return div().col().child(head).child(loading("Reading this game's settings")) };
         let (key, p, hz) = (exe_key(exe), self.s.profile(exe), t.hz);
@@ -124,7 +134,7 @@ impl Vector {
                 let g = g.clone();
                 if let Some(Tuning { preset: Some(k), .. }) = &mut me.tuning { k.3 = on; }
                 cx.notify();
-                me.load(cx, move || gamekits::preset_for(&g).map(|k| if on { k.apply() } else { k.revert() }).transpose().map_err(|e| format!("{e:#}")),
+                me.load(cx, move || gamekits::preset_for(&g).map(|k| if on { k.apply() } else { k.revert() }).transpose().map_err(|e| vector_core::plain_error(&e)),
                     move |me, r, cx| match r { Err(e) => { if let Some(Tuning { preset: Some(k), .. }) = &mut me.tuning { k.3 = !on; } me.fail(format!("That didn't work: {e}"), cx) } Ok(_) => me.toast(if on { "Best settings are on. Restart the game to see them." } else { "Your old settings are back." }, cx) });
             })))));
         }

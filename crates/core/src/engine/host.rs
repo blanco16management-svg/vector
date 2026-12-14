@@ -17,6 +17,8 @@ const OPEN: u32 = WM_APP + 13;
 const HOTKEY_ON: u32 = WM_APP + 14;
 const HOTKEY_OFF: u32 = WM_APP + 15;
 const NOTIFY: u32 = WM_APP + 16;
+const RESUME: u32 = WM_APP + 17;
+const TIP: u32 = WM_APP + 18;
 
 enum Cmd { Wake, Reload, ToggleOverlay, Pause(Option<Instant>), Quit }
 static TX: OnceLock<mpsc::Sender<Cmd>> = OnceLock::new();
@@ -31,6 +33,8 @@ pub fn running() -> bool { find().is_some() }
 pub fn reload() { post(RELOAD); }
 /// Asks a running engine to open the window. It's already elevated, so there's no permission prompt.
 pub fn ask_to_open() -> bool { post(OPEN) }
+/// Ends a pause that was started from the tray.
+pub fn resume() { post(RESUME); }
 pub fn start(exe: &Path) { if !running() { let _ = std::process::Command::new(exe).arg("--engine").spawn(); } }
 /// Waits until the engine has put everything back and left.
 pub fn stop() -> bool {
@@ -102,6 +106,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         match m {
             RELOAD => send(Cmd::Reload),
             QUIT => send(Cmd::Quit),
+            RESUME => send(Cmd::Pause(None)),
+            TIP => tray(h, NIM_MODIFY, None),
             OPEN => open_window(),
             HOTKEY_ON => { if RegisterHotKey(Some(h), 1, MOD_ALT | MOD_NOREPEAT, 0x46).is_err() { let _ = RegisterHotKey(Some(h), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x46); } }
             HOTKEY_OFF => { let _ = UnregisterHotKey(Some(h), 1); }
@@ -124,13 +130,16 @@ fn open_window() { if let Ok(e) = std::env::current_exe() { let _ = std::process
 
 fn put(dst: &mut [u16], s: &str) { for (d, c) in dst.iter_mut().zip(s.encode_utf16().take(120).chain([0])) { *d = c; } }
 
+/// What the icon says when you point at it.
+static STATUS: std::sync::Mutex<&'static str> = std::sync::Mutex::new("Vector");
+
 unsafe fn tray(h: HWND, what: NOTIFY_ICON_MESSAGE, note: Option<&(String, String)>) {
     unsafe {
         let mut d = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP, uCallbackMessage: TRAY, ..Default::default() };
         let size = GetSystemMetrics(SM_CXSMICON);
         let module = GetModuleHandleW(None).unwrap_or_default();
         d.hIcon = LoadImageW(Some(module.into()), PCWSTR(1 as _), IMAGE_ICON, size, size, LR_SHARED).map(|i| HICON(i.0)).unwrap_or_default();
-        put(&mut d.szTip, "Vector");
+        put(&mut d.szTip, STATUS.lock().map_or("Vector", |s| *s));
         if let Some((title, text)) = note {
             d.uFlags |= NIF_INFO;
             d.dwInfoFlags = NIIF_USER | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
@@ -181,7 +190,7 @@ fn work(rx: mpsc::Receiver<Cmd>, hwnd: isize) {
     let mut s = Settings::load();
     let (mut snap, mut smooth, mut watcher) = (procs::Snapshotter::default(), Smoother::default(), session::Watcher::default());
     let (mut frames, mut pill, mut sampler): (Option<fps::Monitor>, Option<overlay::Pill>, Option<live::Sampler>) = (None, None, None);
-    let (mut show, mut paused, started) = (true, None::<Instant>, now());
+    let (mut show, mut paused, mut paused_until, started) = (true, None::<Instant>, 0, now());
     let (mut last_state, mut last_saved) = (EngineState::default(), Instant::now() - Duration::from_secs(60));
     let (mut next_chore, mut next_repair) = (Instant::now() + Duration::from_secs(120), Instant::now() + Duration::from_secs(45));
     let mut last_tick = Instant::now() - Duration::from_secs(60);
@@ -195,12 +204,12 @@ fn work(rx: mpsc::Receiver<Cmd>, hwnd: isize) {
             Ok(Cmd::Reload) => { s = Settings::load(); watcher.rescan(); if s.engine == Engine::Off && watcher.session.is_none() { break; }
                 if let Some(x) = &mut watcher.session { x.overlay = s.overlay.on && session::overlay_allowed(&s.profile(Path::new(&x.playing.exe)), &x.exe); } }
             Ok(Cmd::ToggleOverlay) => show = !show,
-            Ok(Cmd::Pause(p)) => { paused = p; PAUSED.store(p.is_some(), std::sync::atomic::Ordering::Relaxed); if p.is_some() { smooth.release_all(); } }
+            Ok(Cmd::Pause(p)) => { paused = p; paused_until = p.map_or(0, |p| now() + p.saturating_duration_since(Instant::now()).as_secs() as i64); last_tick = Instant::now() - Duration::from_secs(1); PAUSED.store(p.is_some(), std::sync::atomic::Ordering::Relaxed); if p.is_some() { smooth.release_all(); } }
             // A burst of window switches counts as one. Anything else waits for the next round.
             Ok(Cmd::Wake) => while let Ok(c) = rx.try_recv() { if !matches!(c, Cmd::Wake) { held = Some(c); break; } },
             Err(_) => {}
         }
-        if paused.is_some_and(|p| p <= Instant::now()) { paused = None; PAUSED.store(false, std::sync::atomic::Ordering::Relaxed); }
+        if paused.is_some_and(|p| p <= Instant::now()) { (paused, paused_until) = (None, 0); PAUSED.store(false, std::sync::atomic::Ordering::Relaxed); }
         if last_tick.elapsed() < Duration::from_millis(400) { continue; }
         last_tick = Instant::now();
 
@@ -252,7 +261,11 @@ fn work(rx: mpsc::Receiver<Cmd>, hwnd: isize) {
             }
         }
 
+        let status = if watcher.session.is_some() { "Vector: game mode is on" } else if paused.is_some() { "Vector: paused" } else { "Vector" };
+        if let Ok(mut now) = STATUS.lock() && *now != status { *now = status; unsafe { let _ = PostMessageW(Some(HWND(hwnd as _)), TIP, WPARAM(0), LPARAM(0)); } }
+
         let mut st = EngineState {
+            paused_until,
             pid: std::process::id(), since: started, beat: 0, calmed: smooth.calmed(&all), calm_total: smooth.calm_total, freed_total: smooth.freed_total,
             heavy: smooth.heavy.clone(), playing: watcher.session.as_ref().map(|x| x.playing.clone()),
         };

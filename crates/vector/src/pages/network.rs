@@ -3,7 +3,7 @@ use crate::{app::*, ui::*};
 use futures::{StreamExt, channel::mpsc as stream};
 use gpui::{prelude::*, *};
 use std::sync::atomic::Ordering;
-use vector_core::system::net;
+use vector_core::{plain_error, settings::Settings, system::{net, optimize}};
 
 const PINGS: u32 = 40;
 
@@ -24,11 +24,41 @@ impl Vector {
         std::thread::spawn(move || {
             let t = tx.clone();
             let r = net::ping("1.1.1.1", PINGS, 250, &mut |p| { let _ = t.unbounded_send(Ok(p)); !stop.load(Ordering::Relaxed) });
-            let _ = tx.unbounded_send(Err(r.map_err(|e| format!("{e:#}"))));
+            let _ = tx.unbounded_send(Err(r.map_err(|e| plain_error(&e))));
         });
         cx.spawn(async move |me, cx| while let Some(m) = rx.next().await {
             let _ = me.update(cx, |me, cx| { if let Some(p) = &mut me.ping { match m { Ok(v) => p.samples.push(v), Err(r) => p.result = Some(r) } } cx.notify(); });
         }).detach();
+    }
+
+    fn compare_dns(&mut self, cx: &mut Context<Self>) {
+        self.dns = Lazy::Loading;
+        cx.notify();
+        self.load(cx, net::dns_test, |me, l, _| me.dns = Lazy::Ready(l));
+    }
+
+    /// Uses this one from now on, or your own again with None. The choice and the switch under Improvements go together.
+    fn use_dns(&mut self, key: Option<&'static str>, name: &'static str, cx: &mut Context<Self>) {
+        if self.running() || !self.busy.insert("fast-dns".into()) { return; }
+        self.wanted.insert("fast-dns", key.is_some());
+        self.flip();
+        if let Some(k) = key { self.s.dns = k.into(); }
+        cx.notify();
+        let again = self.dns.get().is_some();
+        self.load(cx, move || {
+            // Saved first, because switching it on reads the choice from disk.
+            let r = match key { Some(k) => Settings::update(|s| s.dns = k.into()).map(drop).and_then(|_| optimize::set("fast-dns", true)), None => optimize::set("fast-dns", false) };
+            (r.map_err(|e| plain_error(&e)), optimize::check("fast-dns"))
+        }, move |me, (r, now), cx| {
+            me.busy.remove("fast-dns");
+            me.wanted.remove("fast-dns");
+            me.flip();
+            if let (Some(scan), Some(now)) = (me.scan.get_mut(), now) { scan.insert("fast-dns", now); }
+            match r {
+                Err(e) => me.fail(format!("That didn't work: {e}"), cx),
+                Ok(()) => { me.toast(if key.is_some() { format!("{name} is in use") } else { "Your own DNS is back".into() }, cx); if again { me.compare_dns(cx); } }
+            }
+        });
     }
 
     pub fn network(&mut self, cx: &mut Context<Self>) -> Div {
@@ -68,19 +98,25 @@ impl Vector {
         };
 
         let busy = matches!(self.dns, Lazy::Loading);
-        let dns = section_with("Faster lookups (DNS)", button("dns", "Compare").busy(busy).on(act(cx, |me, cx| { me.dns = Lazy::Loading; cx.notify(); me.load(cx, net::dns_test, |me, l, _| me.dns = Lazy::Ready(l)); })));
+        let dns = section_with("Faster lookups (DNS)", button("dns", "Compare").busy(busy).on(act(cx, Self::compare_dns)));
         let dns = match self.dns.get() {
             None => dns.child(intro("Every website name has to be looked up first. Compare who answers fastest from where you are.")),
             Some(l) => dns.child(rows_box().children(l.iter().enumerate().map(|(i, d)| {
+                let offer = net::PROVIDERS.iter().find(|p| p.primary == d.ip).filter(|_| !d.current && d.ms.is_some());
                 item(("dns", i), 46.).child(div().medium().child(d.name.clone())).when(i == 0 && d.ms.is_some(), |x| x.child(tag("Fastest", LIVE))).when(d.current, |x| x.child(tag("In use", SOFT)))
                     .child(div().flex_1().text_color(FAINT).num().child(d.ip.clone())).child(div().num().text_color(SOFT).child(d.ms.map_or("No answer".into(), |m| format!("{m:.0} ms"))))
+                    .children(offer.map(|p| button(("use-dns", i), "Use").disabled(self.busy.contains("fast-dns")).on(act(cx, |me, cx| me.use_dns(Some(p.key), p.name, cx)))))
             }))),
         };
-        let opts: Vec<(&'static str, &'static str)> = std::iter::once(("auto", "Automatic")).chain(net::PROVIDERS.iter().map(|p| (p.key, p.name))).collect();
-        let at = opts.iter().position(|o| o.0 == self.s.dns);
+        // One list for the choice and the switch together.
+        let opts: Vec<(Option<&'static str>, &'static str)> = [(None, "Your own"), (Some("auto"), "The fastest one")].into_iter().chain(net::PROVIDERS.iter().map(|p| (Some(p.key), p.name))).collect();
+        let at = if self.is_on("fast-dns") { opts.iter().position(|o| o.0 == Some(self.s.dns.as_str())) } else { Some(0) };
         let names = opts.iter().map(|o| o.1.into()).collect();
-        let dns = dns.child(div().mt(r(14.)).child(setting("Which one to use", "Automatic picks the fastest one. It's used when the DNS improvement is on, see Improvements, Network.",
-            select("dns-pick", names, at, pick(cx, move |me, i: usize, cx| { let k = opts[i].0; me.set(cx, move |s| s.dns = k.into()) })))));
+        // Right under a list, the list already has the line between them.
+        let under = if self.dns.get().is_some() { r(-1.) } else { r(14.) };
+        let dns = dns.child(div().mt(under).child(setting("Which one to use", "The fastest one is tested right away. Whoever you choose sees the names of the sites you look up.",
+            div().row().gap(r(10.)).when(self.busy.contains("fast-dns"), |d| d.child(spinner(15.).text_color(SOFT)))
+                .child(select("dns-pick", names, at, pick(cx, move |me, i: usize, cx| { let (k, name) = opts[i]; me.use_dns(k, name, cx) }))))));
         div().col().child(conn).child(test).child(dns)
     }
 }

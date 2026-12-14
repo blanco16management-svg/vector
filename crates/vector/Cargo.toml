@@ -1,6 +1,6 @@
 [package]
 name = "vector"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 
 [[bin]]
@@ -15,6 +15,9 @@ vector-core = { path = "../core" }
 futures = "0.3"
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit"] }
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit"] }
+
+[dev-dependencies]
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "test-support"] }
 
 [build-dependencies]
 embed-resource = "3"

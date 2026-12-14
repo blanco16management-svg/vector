@@ -69,6 +69,10 @@ impl Default for Overlay {
     }
 }
 
+/// Where the window was when it closed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub max: bool }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -124,6 +128,9 @@ pub struct Settings {
     pub favorites: BTreeSet<String>,
     pub custom_games: Vec<PathBuf>,
     pub profiles: BTreeMap<String, GameProfile>, // key = exe file name, lower case
+    pub window: Option<Place>,
+    /// When something was changed that needs a restart. Over once Windows has started after it.
+    pub restart_since: i64,
 }
 
 impl Default for Settings {
@@ -138,6 +145,7 @@ impl Default for Settings {
             schedule: Schedule::Weekly, schedule_hour: 18, clean_ids: ["temp", "win-temp", "dumps"].iter().map(|s| s.to_string()).collect(), keep_tweaks: true, last_maintenance: 0,
             text_size: 100, density: Density::Normal, animations: true, start_page: "home".into(), notify: true,
             check_updates: true, dns: "auto".into(), favorites: BTreeSet::new(), custom_games: vec![], profiles: BTreeMap::new(),
+            window: None, restart_since: 0,
         }
     }
 }
@@ -194,6 +202,9 @@ impl Settings {
     pub fn save(&self) -> anyhow::Result<()> {
         write_atomic(&file(), &serde_json::to_vec_pretty(self)?)
     }
+
+    /// A change is still waiting for a restart.
+    pub fn restart_needed(&self) -> bool { self.restart_since > crate::engine::booted() }
 
     pub fn profile(&self, exe: &std::path::Path) -> GameProfile {
         self.profiles.get(&exe_key(exe)).cloned().unwrap_or_default()

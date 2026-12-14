@@ -40,10 +40,13 @@ fn close_others() {
     std::thread::sleep(std::time::Duration::from_millis(200));
 }
 
-pub fn install(desktop_icon: bool) -> Result<()> {
+/// `progress` gets how far it is (0 to 1) and what happens now.
+pub fn install(desktop_icon: bool, progress: &mut dyn FnMut(f32, &str)) -> Result<()> {
     let (me, exe) = (std::env::current_exe()?, autostart::installed_exe());
     ensure!(me != exe, "This copy is already installed");
+    progress(0.05, "Closing the running Vector");
     close_others();
+    progress(0.4, "Copying Vector");
     std::fs::create_dir_all(autostart::home()).context("Couldn't make the Vector folder")?;
     if exe.exists() && std::fs::remove_file(&exe).is_err() {
         let old = exe.with_extension("old");
@@ -51,6 +54,7 @@ pub fn install(desktop_icon: bool) -> Result<()> {
         std::fs::rename(&exe, &old).context("The old version is still in use")?;
     }
     std::fs::copy(&me, &exe).context("Couldn't copy Vector")?;
+    progress(0.7, "Adding it to the Start menu");
     shortcut(&start_menu(), &exe)?;
     if desktop_icon { let _ = shortcut(&desktop(), &exe); }
     let e = exe.to_string_lossy();
@@ -58,9 +62,11 @@ pub fn install(desktop_icon: bool) -> Result<()> {
     for (name, value) in [("DisplayName", "Vector".to_string()), ("DisplayVersion", crate::VERSION.into()), ("Publisher", "blanco16".into()), ("DisplayIcon", e.to_string()), ("InstallLocation", autostart::home().to_string_lossy().into()),
         ("UninstallString", format!("\"{e}\" --uninstall")), ("QuietUninstallString", format!("\"{e}\" --uninstall /S")), ("URLInfoAbout", format!("https://github.com/{}", crate::REPO))] { reg::set(KEY, name, &Value::Str(value))?; }
     for (name, value) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] { reg::set(KEY, name, &Value::Dword(value))?; }
+    progress(0.85, "Finishing up");
     // The task from an older version points somewhere else, or starts the old app.
     if Settings::load().autostart { let _ = autostart::set(true); }
     activity::log(activity::Kind::Update, format!("Vector {} installed", crate::VERSION), "");
+    progress(1.0, "Done");
     Ok(())
 }
 

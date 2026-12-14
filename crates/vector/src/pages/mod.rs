@@ -8,3 +8,4 @@ mod settings;
 mod setup;
 mod tools;
 pub use games::Tuning;
+pub use setup::STEPS;

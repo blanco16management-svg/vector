@@ -4,14 +4,14 @@ use crate::{app::*, ui::*};
 use gpui::{prelude::*, *};
 use vector_core::settings::{Engine, Level};
 
-const STEPS: usize = 4;
+pub const STEPS: usize = 4;
 
 /// A big choice with a title and one line of text.
 fn card(id: &'static str, n: usize, title: &'static str, about: &'static str, on: bool, best: bool, set: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    div().id((id, n)).role(Role::RadioButton).aria_label(title).tab_index(0).row().gap(r(14.)).px(r(16.)).py(r(13.)).rounded(r(CARD)).border_1().border_color(if on { fade(ACCENT_SOFT, 0.7) } else { LINE }).bg(if on { fade(ACCENT, 0.12) } else { fade(RAISED, 1.) })
+    stop((id, n), div().id((id, n)).role(Role::RadioButton).aria_label(title).row().gap(r(14.)).px(r(16.)).py(r(13.)).rounded(r(CARD)).border_1().border_color(if on { fade(ACCENT_SOFT, 0.7) } else { LINE }).bg(if on { fade(ACCENT, 0.12) } else { fade(RAISED, 1.) })
         .when(!on, |d| d.hover(|s| s.border_color(LINE_STRONG))).focus_visible(|s| s.border_color(TEXT)).on_click(move |_, w, cx| set(w, cx))
         .child(div().size(r(16.)).flex_none().rounded_full().border_1().border_color(if on { ACCENT_SOFT } else { LINE_STRONG }).row().justify_center().when(on, |d| d.child(div().size(r(8.)).rounded_full().bg(ACCENT_SOFT))))
-        .child(div().col().flex_1().min_w_0().child(div().row().gap(r(8.)).child(div().medium().child(title)).when(best, |d| d.child(tag("Recommended", ACCENT_SOFT)))).child(div().text_color(SOFT).child(about)))
+        .child(div().col().flex_1().min_w_0().child(div().row().gap(r(8.)).child(div().medium().child(title)).when(best, |d| d.child(tag("Recommended", ACCENT_SOFT)))).child(div().text_color(SOFT).child(about))))
 }
 
 impl Vector {

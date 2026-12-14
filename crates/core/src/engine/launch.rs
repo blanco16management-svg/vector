@@ -11,7 +11,8 @@ pub fn first_window() -> bool {
         // Kept until the process ends on purpose.
         let held = CreateMutexW(None, true, w!("Local\\VectorUi"));
         if held.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS { return true; }
-        if let Ok(h) = FindWindowW(None, w!("Vector")) {
+        // By its class too: an Explorer window for a folder called Vector has the same title.
+        if let Ok(h) = FindWindowW(w!("Zed::Window"), w!("Vector")).or_else(|_| FindWindowW(None, w!("Vector"))) {
             if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
             let _ = SetForegroundWindow(h);
         }

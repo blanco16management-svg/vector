@@ -5,18 +5,20 @@ mod installer;
 mod pages;
 #[cfg(feature = "shots")]
 mod shots;
+#[cfg(test)]
+mod tests;
 mod ui;
 
 use gpui::*;
 use std::borrow::Cow;
 use installer::Job;
-use vector_core::{engine::{host, install, launch}, settings::data_dir};
+use vector_core::{engine::{host, install, launch}, settings::{Place, Settings, data_dir}};
 
 /// Fonts, icons and the logo are inside the program.
 struct Assets;
 macro_rules! icons { ($($n:literal)*) => { const ICONS: &[(&str, &[u8])] = &[$((concat!("icons/", $n, ".svg"), include_bytes!(concat!("../assets/icons/", $n, ".svg")))),*]; } }
 icons!("house" "sliders-horizontal" "gamepad-2" "activity" "globe" "power" "brush-cleaning" "package" "settings" "check" "x" "chevron-right" "chevron-down" "chevron-left" "play" "star" "plus" "minus"
-    "loader-circle" "triangle-alert" "info" "undo-2" "memory-stick" "refresh-cw" "external-link" "folder-open" "download" "wind" "circle-check" "square" "copy" "wifi" "cable");
+    "loader-circle" "triangle-alert" "info" "undo-2" "memory-stick" "refresh-cw" "external-link" "folder-open" "download" "wind" "circle-check" "square" "copy" "wifi" "cable" "pause");
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         Ok(match path {
@@ -36,6 +38,20 @@ pub fn options(cx: &App, visible: bool) -> WindowOptions {
         titlebar: Some(TitlebarOptions { title: Some("Vector".into()), appears_transparent: true, traffic_light_position: None }),
         window_min_size: Some(gpui::size(px(860.), px(560.))), show: visible, focus: visible, app_id: Some("Vector".into()), ..Default::default()
     }
+}
+
+/// The window where it was last time, if that screen is still there.
+fn at_last_place(cx: &App, at: Option<Place>) -> WindowOptions {
+    let standard = options(cx, true);
+    let Some(at) = at.filter(|p| p.w >= 400. && p.h >= 300.) else { return standard };
+    let b = Bounds::new(point(px(at.x), px(at.y)), size(px(at.w), px(at.h)));
+    let Some(screen) = cx.displays().into_iter().find(|d| d.bounds().contains(&b.center())) else { return standard };
+    let v = screen.visible_bounds();
+    // A screen can have become smaller: the title bar has to stay within reach.
+    let fits = size(b.size.width.min(v.size.width), b.size.height.min(v.size.height));
+    let origin = point(b.left().min(v.right() - fits.width).max(v.left()), b.top().min(v.bottom() - fits.height).max(v.top()));
+    let b = Bounds::new(origin, fits);
+    WindowOptions { window_bounds: Some(if at.max { WindowBounds::Maximized(b) } else { WindowBounds::Windowed(b) }), display_id: Some(screen.id()), ..standard }
 }
 
 fn small(cx: &App) -> WindowOptions {
@@ -72,7 +88,7 @@ fn main() {
         if has("/S") { return installer::quiet(t, has("/RESTART")); }
         return gpui_platform::application().with_assets(Assets).run(move |cx| {
             start(cx);
-            let w = cx.open_window(small(cx), move |_, cx| cx.new(|_| installer::Installer::new(t)));
+            let w = cx.open_window(small(cx), move |w, cx| cx.new(|cx| installer::Installer::new(t, w, cx)));
             quit_if_failed(w, cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             cx.activate(true);
@@ -87,18 +103,18 @@ fn main() {
     let page = after("--page").map(|p| app::Page::from_key(&p));
     gpui_platform::application().with_assets(Assets).run(move |cx| {
         start(cx);
-        let opened = cx.open_window(options(cx, true), move |w, cx| {
+        let opened = cx.open_window(at_last_place(cx, Settings::load().window), move |w, cx| {
             let view = cx.new(|cx| app::Vector::new(page, w, cx));
             let v = view.clone();
             // Halfway through an optimize is a bad moment to leave.
-            w.on_window_should_close(cx, move |_, cx| v.update(cx, |me, cx| { if me.running() { me.toast("Almost done. Vector closes when this is finished.", cx); me.close_after = true; } !me.running() }));
+            w.on_window_should_close(cx, move |w, cx| v.update(cx, |me, cx| { me.remember_window(w, cx); if me.running() { me.toast("Almost done. Vector closes when this is finished.", cx); me.close_after = true; } !me.running() }));
             view
         });
         quit_if_failed(opened, cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
         // The engine starts with the window, in case it isn't running yet.
-        let s = vector_core::settings::Settings::load();
+        let s = Settings::load();
         if s.setup_done && s.engine != vector_core::settings::Engine::Off { std::thread::spawn(|| { install::tidy(); app::start_engine() }); }
     });
 }

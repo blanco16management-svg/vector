@@ -28,6 +28,8 @@ pub struct EngineState {
     pub freed_total: u64,
     pub heavy: Vec<Heavy>,
     pub playing: Option<Playing>,
+    /// Paused from the tray until then. 0 = not paused.
+    pub paused_until: i64,
 }
 
 fn file() -> std::path::PathBuf { data_dir().join("engine.json") }

@@ -49,6 +49,8 @@ pub struct Step {
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub changed: usize,
+    /// What was changed, in the order it happened.
+    pub done: Vec<String>,
     /// (title, what went wrong)
     pub errors: Vec<(String, String)>,
     pub restart: bool,
@@ -61,6 +63,13 @@ const NEVER_REPAIR: [&str; 14] = [
     "fast-dns", "vbs-off", "defender-games", "mouse-accel-off", "keyboard-fast", "transparency-off", "reduce-animations", "snappy-menus",
     "screen-hz", "explorer-fast", "big-folders", "lock-screen-off", "sound-duck-off", "real-shutdown",
 ];
+
+/// Checks one tweak, right after it was switched.
+pub fn check(id: &str) -> Option<Status> {
+    let t = tweaks::get(id)?;
+    let available = t.available();
+    Some(Status { available, on: available && t.is_on(), ours: t.backed(&backup::view()) })
+}
 
 /// Checks every tweak, four at a time.
 pub fn scan() -> Scan {
@@ -115,6 +124,7 @@ fn perform(jobs: Vec<Job>, report: &mut Report, on: &mut dyn FnMut(Step)) {
                     continue;
                 }
                 report.changed += 1;
+                report.done.push(title);
                 if let Some(t) = tweaks::get(id) {
                     report.restart |= t.restart;
                     report.sign_out |= t.sign_out;
@@ -139,9 +149,18 @@ fn busy() -> Report {
 
 /// Makes every change of this level that isn't made yet. The first time, Windows creates a restore point before anything else.
 pub fn run(level: Level, on: &mut dyn FnMut(Step)) -> Report {
+    run_where(&|t| t.in_level && t.level <= level, on)
+}
+
+/// The same for a few picked ones.
+pub fn run_some(ids: &[&str], on: &mut dyn FnMut(Step)) -> Report {
+    run_where(&|t| ids.contains(&t.id), on)
+}
+
+fn run_where(wanted: &dyn Fn(&Tweak) -> bool, on: &mut dyn FnMut(Step)) -> Report {
     let Some(_lock) = work(PATIENT) else { return busy() };
     let found = scan();
-    let missing = |t: &&Tweak| t.in_level && t.level <= level && found.get(t.id).is_some_and(|s| s.available && !s.on);
+    let missing = |t: &&Tweak| wanted(t) && found.get(t.id).is_some_and(|s| s.available && !s.on);
     let mut jobs: Vec<Job> = tweaks::all().iter().filter(missing).map(|t| Job::new(t.id, t.title, || apply(t))).collect();
     if !jobs.is_empty() && !backup::view().restore_point_created {
         jobs.insert(0, Job::new(RESTORE_POINT, "Creating a restore point", restore_point));
@@ -303,6 +322,7 @@ mod tests {
         assert_eq!(steps.len(), 6);
         assert_eq!((steps[0].clone(), steps[5].clone()), ((1, 3, StepState::Running), (3, 3, StepState::Failed("no".into()))));
         assert_eq!((report.changed, report.restart, report.sign_out), (1, true, false));
+        assert_eq!(report.done, ["Cards"]);
         assert_eq!(report.errors, [("Bad".to_owned(), "no".to_owned())]);
         assert!(report.restore_point_warning.unwrap().contains("off"));
     }
