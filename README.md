@@ -47,6 +47,7 @@ Vector needs administrator rights, because most of what it improves are Windows 
 ## Good to know
 
 - Vector doesn't inject anything into games, read their memory or install drivers.
+- Everything in the window works with the keyboard too. The shortcuts are under Settings, Look and feel.
 - The frame rate cap needs an NVIDIA card. Everything that doesn't fit your PC is hidden.
 - Browsers are set through their official policies, so their menu says "Managed by your organization" while one of those switches is on. Your secure DNS choice is kept, and your browser's own files are never changed.
 - The only thing it fetches by itself is the latest version number from GitHub, and you can turn that off. It has no account, ads or tracking.
