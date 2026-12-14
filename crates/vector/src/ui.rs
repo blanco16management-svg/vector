@@ -27,6 +27,11 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba { let m = |x: f32, y: f32| x + (y - x) 
 
 /// Design pixels. They follow the text size from Settings, so the whole window scales together.
 pub fn r(v: f32) -> Rems { rems(v / 16.) }
+/// Corner sizes. Something inside another rounded thing gets that size minus the space between them, so the curves run side by side.
+/// `overflow_hidden` only cuts to a straight box: anything painted in a corner needs its own rounding or space around it.
+pub const CARD: f32 = 12.;
+pub const CONTROL: f32 = 8.;
+pub const SMALL: f32 = 6.;
 const SNAPPY: SpringConfig = SpringConfig::new(520., 40., 1.);
 pub fn ms(v: u64) -> Duration { Duration::from_millis(v) }
 
@@ -93,7 +98,7 @@ impl RenderOnce for Button {
         div().id(self.id).role(Role::Button).aria_label(if only_icon { self.tip.clone().unwrap_or_default() } else { self.label.clone() })
             .row().justify_center().gap(r(7.)).flex_none().h(r(if self.big { 38. } else if only_icon { 28. } else { 30. }))
             .when(only_icon, |d| d.w(r(28.))).when(!only_icon, |d| d.px(r(if self.big { 18. } else { 12. })))
-            .rounded(r(if self.big { 9. } else { 7. })).border_1().border_color(line).bg(bg).text_color(fg).medium().whitespace_nowrap()
+            .rounded(r(CONTROL)).border_1().border_color(line).bg(bg).text_color(fg).medium().whitespace_nowrap()
             .when(self.big, |d| d.text_size(r(14.)))
             .when(off, |d| d.opacity(if self.busy { 0.75 } else { 0.4 }))
             .when(!off, |d| d.hover(move |s| { let s = s.bg(over); if ghost { s.text_color(TEXT) } else { s } }).active(|s| s.opacity(0.8)))
@@ -108,7 +113,7 @@ impl RenderOnce for Button {
 pub struct Tip(pub SharedString);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().pt(r(6.)).child(div().max_w(r(280.)).px(r(8.)).py(r(4.)).rounded(r(6.)).bg(hex(0x212427, 1.)).border_1().border_color(LINE_STRONG).text_color(TEXT).font_family("Vector Inter").small()
+        div().pt(r(6.)).child(div().max_w(r(280.)).px(r(8.)).py(r(4.)).rounded(r(SMALL)).bg(hex(0x212427, 1.)).border_1().border_color(LINE_STRONG).text_color(TEXT).font_family("Vector Inter").small()
             .shadow(vec![BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.4)).blur_radius(px(18.))]).child(self.0.clone()))
     }
 }
@@ -132,13 +137,13 @@ pub fn segmented(id: impl Into<ElementId>, options: &[&str], picked: usize, set:
     let width = options.iter().map(|o| o.chars().count()).max().unwrap_or(1) as f32 * 7.2 + 26.;
     let set = Rc::new(set);
     let name = id.to_string();
-    div().id(id.clone()).role(Role::RadioGroup).relative().flex_none().row().p(r(2.)).rounded(r(8.)).bg(HOVER)
-        .child(div().absolute().inset(r(2.)).child(div().absolute().top_0().bottom_0().w(relative(1. / n)).rounded(r(6.)).bg(hex(0xffffff, 0.1))
+    div().id(id.clone()).role(Role::RadioGroup).relative().flex_none().row().p(r(2.)).rounded(r(CONTROL)).bg(HOVER)
+        .child(div().absolute().inset(r(2.)).child(div().absolute().top_0().bottom_0().w(relative(1. / n)).rounded(r(SMALL)).bg(hex(0xffffff, 0.1))
             .with_spring((id, "pill"), SpringAnimation::new(SNAPPY).to(picked as f32), move |d, v| d.left(relative(v / n)))))
         .children(options.iter().enumerate().map(|(i, o)| {
             let set = set.clone();
             div().id(SharedString::from(format!("{name}-{i}"))).role(Role::RadioButton).aria_label(o.to_string()).aria_toggled(if i == picked { Toggled::True } else { Toggled::False }).tab_index(0)
-                .w(r(width)).h(r(26.)).row().justify_center().rounded(r(6.)).relative().medium().text_color(if i == picked { TEXT } else { SOFT })
+                .w(r(width)).h(r(26.)).row().justify_center().rounded(r(SMALL)).relative().medium().text_color(if i == picked { TEXT } else { SOFT })
                 .border_1().border_color(hex(0, 0.)).focus_visible(|s| s.border_color(hex(0xffffff, 0.55)))
                 .when(i != picked, |d| d.hover(|s| s.text_color(TEXT)))
                 .on_click(move |_, w, cx| set(i, w, cx)).child(o.to_string())
@@ -161,7 +166,7 @@ pub fn slider(id: impl Into<ElementId>, label: impl Into<SharedString>, value: u
     div().row().gap(r(14.)).flex_none()
         .child(div().num().text_color(SOFT).w(r(52.)).text_right().child(format!("{value}{unit}")))
         .child(div().id(id.clone()).role(Role::Slider).aria_label(label).aria_numeric_value(value as f64).aria_min_numeric_value(lo as f64).aria_max_numeric_value(hi as f64).tab_index(0)
-            .w(r(160.)).h(r(24.)).relative().row().rounded(r(6.)).focus_visible(|s| s.bg(HOVER))
+            .w(r(160.)).h(r(24.)).relative().row().rounded(r(SMALL)).focus_visible(|s| s.bg(HOVER))
             .on_mouse_down(MouseButton::Left, move |e, w, cx| { let v = at(e.position.x, b1.get()); if v != value { s1(v, w, cx) } })
             .on_drag(Grab(id), |_, _, _, cx| cx.new(|_| Nothing))
             .on_drag_move::<Grab>(move |e, w, cx| { if e.drag(cx).0 == me { let v = at(e.event.position.x, e.bounds); if v != value { s2(v, w, cx) } } })
@@ -186,7 +191,7 @@ impl RenderOnce for Select {
         let label = self.picked.and_then(|i| self.options.get(i)).cloned().unwrap_or(self.empty);
         let name = self.id.to_string();
         div().id(self.id.clone()).role(Role::ComboBox).aria_label(label.clone()).aria_expanded(is_open).tab_index(0).relative().flex_none()
-            .row().gap(r(8.)).h(r(30.)).pl(r(12.)).pr(r(8.)).rounded(r(7.)).border_1().border_color(LINE).bg(HOVER).medium().hover(|s| s.bg(hex(0xffffff, 0.09)))
+            .row().gap(r(8.)).h(r(30.)).pl(r(12.)).pr(r(8.)).rounded(r(CONTROL)).border_1().border_color(LINE).bg(HOVER).medium().hover(|s| s.bg(hex(0xffffff, 0.09)))
             .focus_visible(|s| s.border_color(hex(0xffffff, 0.55)))
             .on_click(move |_, _, cx| o1.update(cx, |o, cx| { *o = !*o; cx.notify(); }))
             .child(div().max_w(r(260.)).truncate().child(label)).child(icon("chevron-down", 14.).text_color(FAINT))
@@ -201,10 +206,10 @@ impl RenderOnce for Select {
     }
 }
 pub fn popover() -> Div {
-    div().occlude().col().p(r(4.)).rounded(r(10.)).bg(FLOAT).border_1().border_color(LINE_STRONG).text_color(TEXT).shadow(vec![BoxShadow::new(px(0.), px(12.), hsla(0., 0., 0., 0.5)).blur_radius(px(36.))])
+    div().occlude().col().p(r(4.)).rounded(r(SMALL + 4.)).bg(FLOAT).border_1().border_color(LINE_STRONG).text_color(TEXT).shadow(vec![BoxShadow::new(px(0.), px(12.), hsla(0., 0., 0., 0.5)).blur_radius(px(36.))])
 }
 fn menu_row(id: SharedString, label: SharedString, picked: bool) -> Stateful<Div> {
-    div().id(id).role(Role::MenuItem).row().gap(r(16.)).justify_between().h(r(30.)).px(r(9.)).rounded(r(6.)).whitespace_nowrap().hover(|s| s.bg(ACTIVE)).child(label)
+    div().id(id).role(Role::MenuItem).row().gap(r(16.)).justify_between().h(r(30.)).px(r(9.)).rounded(r(SMALL)).whitespace_nowrap().hover(|s| s.bg(ACTIVE)).child(label)
         .child(icon("check", 14.).text_color(if picked { TEXT } else { hex(0, 0.) }))
 }
 
@@ -223,10 +228,10 @@ pub fn setting(title: impl Into<SharedString>, about: impl Into<SharedString>, c
 }
 pub fn item(id: impl Into<ElementId>, height: f32) -> Stateful<Div> { div().id(id).row().gap(r(12.)).w_full().min_h(r(height)).py(r(6.)).border_b_1().border_color(LINE) }
 pub fn rows_box() -> Div { div().col().border_t_1().border_color(LINE) }
-pub fn tag(text: impl Into<SharedString>, color: Rgba) -> Div { div().flex_none().px(r(6.)).h(r(18.)).row().rounded(r(5.)).bg(fade(color, 0.12)).text_color(color).text_size(r(11.)).medium().child(text.into()) }
+pub fn tag(text: impl Into<SharedString>, color: Rgba) -> Div { div().flex_none().px(r(6.)).h(r(18.)).row().rounded(r(SMALL)).bg(fade(color, 0.12)).text_color(color).text_size(r(11.)).medium().child(text.into()) }
 
 pub fn note(color: Rgba, icon_name: &str, text: impl Into<SharedString>) -> Div {
-    div().row().items_start().gap(r(10.)).px(r(13.)).py(r(11.)).rounded(r(8.)).bg(fade(color, 0.08)).text_color(mix(color, TEXT, 0.35)).child(icon(icon_name, 15.).mt(r(2.)).text_color(color)).child(div().flex_1().min_w_0().child(text.into()))
+    div().row().items_start().gap(r(10.)).px(r(13.)).py(r(11.)).rounded(r(CONTROL)).bg(fade(color, 0.08)).text_color(mix(color, TEXT, 0.35)).child(icon(icon_name, 15.).mt(r(2.)).text_color(color)).child(div().flex_1().min_w_0().child(text.into()))
 }
 
 pub fn empty(icon_name: &str, title: impl Into<SharedString>, text: impl Into<SharedString>) -> Div {

@@ -16,7 +16,7 @@ impl Vector {
         let at = LEVELS.iter().position(|l| l.0 == self.s.level).unwrap_or(1);
         let (missing, above) = (self.missing(), self.above());
         let mut page = div().col().child(
-            div().row().justify_between().gap(r(24.)).p(r(18.)).mb(r(30.)).rounded(r(10.)).border_1().border_color(LINE).bg(RAISED)
+            div().row().justify_between().gap(r(24.)).p(r(18.)).mb(r(30.)).rounded(r(CARD)).border_1().border_color(LINE).bg(RAISED)
                 .child(div().col().flex_1().min_w_0().gap(r(10.)).items_start().child(segmented("level", &["Safe", "Balanced", "Maximum"], at, pick(cx, |me, i: usize, cx| { let l = LEVELS[i].0; me.set(cx, move |s| s.level = l) }))).child(div().text_color(SOFT).child(LEVELS[at].1)))
                 .when(above > 0, |d| d.child(button("trim", format!("Turn off {above} extra")).disabled(self.running()).on(act(cx, |me, cx| me.start_run(Job::Trim, cx)))))
                 .child(button("optimize", if missing == 0 { "All on".into() } else { format!("Turn on {missing}") }).primary().disabled(missing == 0 || self.running()).busy(self.running()).on(act(cx, |me, cx| me.start_run(Job::Optimize, cx)))));

@@ -344,7 +344,7 @@ impl Vector {
             Page::Improvements => Some(self.missing()).filter(|n| *n > 0 && !self.running()).map(|n| n.to_string()),
             _ => None,
         };
-        div().id(key).role(Role::Link).aria_label(title).tab_index(0).row().gap(r(10.)).h(r(30.)).px(r(8.)).rounded(r(7.)).medium()
+        div().id(key).role(Role::Link).aria_label(title).tab_index(0).row().gap(r(10.)).h(r(30.)).px(r(8.)).rounded(r(CONTROL)).medium()
             .border_1().border_color(fade(LINE, 0.)).focus_visible(|s| s.border_color(LINE_STRONG))
             .text_color(if here { TEXT } else { SOFT }).when(here, |d| d.bg(ACTIVE)).when(!here, |d| d.hover(|s| s.bg(HOVER)))
             .on_click(cx.listener(move |me, _, _, cx| me.open(page, cx)))
@@ -355,25 +355,25 @@ impl Vector {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let engine = match (&self.engine, self.s.engine) {
             (Some(e), _) if e.playing.is_some() => (LIVE, "Game mode is on"),
-            (Some(_), _) => (LIVE, "Running in the background"),
-            (None, Engine::Off) => (FAINT, "Background engine is off"),
-            (None, _) => (WARN, "Background engine isn't running"),
+            (Some(_), _) => (LIVE, "Engine is running"),
+            (None, Engine::Off) => (FAINT, "Engine is off"),
+            (None, _) => (WARN, "Engine isn't running"),
         };
         let nav: Vec<_> = Page::ALL.iter().map(|p| self.nav(p, cx).into_any_element()).collect();
         let mut nav = nav.into_iter();
-        div().col().w(r(212.)).flex_none().h_full().p(r(8.)).gap(px(1.))
-            .child(div().row().gap(r(9.)).h(r(36.)).px(r(8.)).mb(r(8.)).window_control_area(WindowControlArea::Drag).child(logo(20.)).child(div().display(14.).child("Vector")))
+        div().col().w(r(212.)).flex_none().h_full().px(r(8.)).pb(r(8.)).gap(px(1.)).border_r_1().border_color(LINE)
+            .child(div().row().gap(r(9.)).h(r(46.)).px(r(8.)).mb(r(6.)).window_control_area(WindowControlArea::Drag).child(logo(20.)).child(div().display(14.).child("Vector")))
             .children(nav.by_ref().take(5))
             .child(div().px(r(8.)).pt(r(16.)).pb(r(4.)).small().medium().text_color(FAINT).child("Tools"))
             .children(nav.by_ref().take(3))
             .child(div().flex_1())
             .children(nav)
-            .child(div().row().gap(r(10.)).px(r(12.)).pt(r(10.)).pb(r(6.)).small().text_color(SOFT).child(dot(engine.0)).child(engine.1))
+            .child(div().row().gap(r(10.)).px(r(12.)).pt(r(10.)).pb(r(6.)).small().text_color(SOFT).child(dot(engine.0)).child(div().flex_1().min_w_0().truncate().child(engine.1)))
     }
 
     fn controls(&self, window: &Window) -> impl IntoElement + use<> {
-        let b = |id: &'static str, area, ic: &'static str, size: f32, red: bool| div().id(id).window_control_area(area).occlude().w(r(40.)).h_full().row().justify_center().text_color(SOFT)
-            .hover(move |s| if red { s.bg(rgb(0xc42b1c)) } else { s.bg(HOVER) }).child(icon(ic, size).text_color(SOFT));
+        let b = |id: &'static str, area, ic: &'static str, size: f32, red: bool| div().id(id).group(id).window_control_area(area).occlude().w(r(46.)).h_full().row().justify_center().text_color(SOFT)
+            .hover(move |s| if red { s.bg(rgb(0xc42b1c)) } else { s.bg(HOVER) }).child(icon(ic, size).text_color(SOFT).group_hover(id, |s| s.text_color(TEXT)));
         div().row().h_full().flex_none()
             .child(b("min", WindowControlArea::Min, "minus", 15., false))
             .child(b("max", WindowControlArea::Max, if window.is_maximized() { "copy" } else { "square" }, 12., false))
@@ -382,7 +382,7 @@ impl Vector {
 
     fn toasts(&self) -> impl IntoElement + use<> {
         div().absolute().right(r(20.)).bottom(r(20.)).col().items_end().gap(r(8.)).children(self.toasts.iter().map(|t| {
-            rise(("toast", t.id), div().max_w(r(380.)).px(r(14.)).py(r(10.)).rounded(r(9.)).bg(rgb(0x212427)).border_1().border_color(if t.bad { fade(BAD, 0.45) } else { LINE_STRONG })
+            rise(("toast", t.id), div().max_w(r(380.)).px(r(14.)).py(r(10.)).rounded(r(CONTROL)).bg(rgb(0x212427)).border_1().border_color(if t.bad { fade(BAD, 0.45) } else { LINE_STRONG })
                 .shadow(vec![BoxShadow::new(px(0.), px(10.), hsla(0., 0., 0., 0.45)).blur_radius(px(30.))]).child(t.text.clone()), 260)
         }))
     }
@@ -438,7 +438,8 @@ impl Render for Vector {
             .child(rise(SharedString::from(format!("page-{}-{}", key.0, key.1)), div().w_full().child(body), 240));
         root.flex().flex_row()
             .child(self.sidebar(cx))
-            .child(div().col().flex_1().min_w_0().my(r(8.)).mr(r(8.)).bg(PANEL).border_1().border_color(LINE).rounded(r(10.)).overflow_hidden()
+            // The page runs to the window's edges, so the only corners are the ones Windows draws.
+            .child(div().col().flex_1().min_w_0().h_full().bg(PANEL)
                 .child(div().row().h(r(46.)).flex_none().pl(r(20.)).border_b_1().border_color(LINE)
                     .child(div().row().gap(r(8.)).flex_1().h_full().min_w_0().window_control_area(WindowControlArea::Drag).children(self.back(cx)).child(div().display(15.).truncate().child(self.heading(title))))
                     .child(div().row().gap(r(8.)).mr(r(8.)).children(actions))

@@ -64,7 +64,7 @@ impl Vector {
             }
         };
         Some(div().id("shade").absolute().inset_0().occlude().bg(rgba(0x0000008c)).row().justify_center().on_click(move |_, w, cx| close(w, cx))
-            .child(rise("dialog", div().id("dialog").role(Role::Dialog).aria_label(title.clone()).on_click(|_, _, cx| cx.stop_propagation()).w(r(460.)).max_w(relative(0.9)).col().p(r(20.)).rounded(r(13.)).bg(rgb(0x131517)).border_1().border_color(LINE_STRONG)
+            .child(rise("dialog", div().id("dialog").role(Role::Dialog).aria_label(title.clone()).on_click(|_, _, cx| cx.stop_propagation()).w(r(460.)).max_w(relative(0.9)).col().p(r(20.)).rounded(r(CARD)).bg(rgb(0x131517)).border_1().border_color(LINE_STRONG)
                 .shadow(vec![BoxShadow::new(px(0.), px(24.), hsla(0., 0., 0., 0.6)).blur_radius(px(70.))])
                 .child(div().display(16.).mb(r(8.)).child(title)).child(body).child(div().row().justify_end().gap(r(8.)).mt(r(20.)).children(buttons)), 220))
             .into_any_element())

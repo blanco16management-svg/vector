@@ -22,7 +22,7 @@ impl Vector {
         div().col().pb(r(12.)).gap(r(10.)).items_start()
             .when(!apps.is_empty(), |d| d.child(div().flex().flex_row().flex_wrap().gap(r(6.)).children(apps.iter().map(|a| {
                 let gone = a.clone();
-                div().row().gap(r(2.)).h(r(28.)).pl(r(10.)).rounded(r(7.)).bg(HOVER).child(names::plain(a)).child(icon_button(SharedString::from(format!("{id}-{a}")), "x", "Take out").on(act(cx, move |me, cx| { let a = gone.clone(); me.set(cx, move |s| { get(s).remove(&a); }) })))
+                div().row().gap(r(2.)).h(r(28.)).pl(r(10.)).rounded(r(CONTROL)).bg(HOVER).child(names::plain(a)).child(icon_button(SharedString::from(format!("{id}-{a}")), "x", "Take out").on(act(cx, move |me, cx| { let a = gone.clone(); me.set(cx, move |s| { get(s).remove(&a); }) })))
             }))))
             .child(button(id, "Add app").icon("plus").on(act(cx, move |me, cx| me.pick_app(what, cx))))
     }
@@ -30,7 +30,7 @@ impl Vector {
     pub fn settings(&mut self, cx: &mut Context<Self>) -> Div {
         let tabs = div().row().flex_wrap().gap(r(2.)).mb(r(22.)).ml(r(-10.)).children(TABS.iter().map(|(t, name)| {
             let (t, here) = (*t, *t == self.tab);
-            div().id(*name).role(Role::Tab).aria_label(*name).aria_selected(here).tab_index(0).h(r(30.)).px(r(10.)).row().rounded(r(7.)).medium().border_1().border_color(fade(LINE, 0.)).focus_visible(|s| s.border_color(LINE_STRONG))
+            div().id(*name).role(Role::Tab).aria_label(*name).aria_selected(here).tab_index(0).h(r(30.)).px(r(10.)).row().rounded(r(CONTROL)).medium().border_1().border_color(fade(LINE, 0.)).focus_visible(|s| s.border_color(LINE_STRONG))
                 .text_color(if here { TEXT } else { SOFT }).when(here, |d| d.bg(ACTIVE)).when(!here, |d| d.hover(|s| s.bg(HOVER))).on_click(cx.listener(move |me, _, _, cx| { me.tab = t; cx.notify(); })).child(*name)
         }));
         let body = match self.tab {
@@ -102,7 +102,7 @@ impl Vector {
         let spot = div().absolute().child(pill);
         let spot = match o.corner { Corner::TopLeft => spot.top(m).left(m), Corner::TopRight => spot.top(m).right(m), Corner::BottomLeft => spot.bottom(m).left(m), Corner::BottomRight => spot.bottom(m).right(m) };
         let at = CORNERS.iter().position(|c| c.0 == o.corner);
-        page.child(div().relative().h(r(190.)).mb(r(22.)).rounded(r(10.)).overflow_hidden().border_1().border_color(LINE).bg(linear_gradient(155., linear_color_stop(rgb(0x3d4f6b), 0.), linear_color_stop(rgb(0x171c28), 1.))).child(spot))
+        page.child(div().relative().h(r(190.)).mb(r(22.)).rounded(r(CARD)).overflow_hidden().border_1().border_color(LINE).bg(linear_gradient(155., linear_color_stop(rgb(0x3d4f6b), 0.), linear_color_stop(rgb(0x171c28), 1.))).child(spot))
             .child(setting("Corner", "", select("corner", CORNERS.iter().map(|c| c.1.into()).collect(), at, pick(cx, |me, i: usize, cx| me.set(cx, move |s| s.overlay.corner = CORNERS[i].0)))))
             .child(setting("Size", "", slider("scale", "Size", o.scale, 80..=160, 10, "%", pick(cx, |me, v: u32, cx| me.set(cx, move |s| s.overlay.scale = v)))))
             .child(setting("Background", "", slider("opacity", "Background", o.opacity, 0..=100, 5, "%", pick(cx, |me, v: u32, cx| me.set(cx, move |s| s.overlay.opacity = v)))))

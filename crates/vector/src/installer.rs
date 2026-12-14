@@ -71,7 +71,7 @@ impl Render for Installer {
         };
         div().relative().size_full().col().items_center().justify_center().text_center().p(r(34.)).bg(PANEL).text_color(TEXT).font_family("Vector Inter").text_size(r(13.)).line_height(r(20.))
             .child(div().absolute().top_0().left_0().right_0().h(r(40.)).row().justify_end().window_control_area(WindowControlArea::Drag)
-                .child(div().id("close").window_control_area(WindowControlArea::Close).occlude().w(r(44.)).h_full().row().justify_center().hover(|s| s.bg(rgb(0xc42b1c))).child(icon("x", 16.).text_color(SOFT))))
+                .child(div().id("close").group("close").window_control_area(WindowControlArea::Close).occlude().w(r(44.)).h_full().row().justify_center().hover(|s| s.bg(rgb(0xc42b1c))).child(icon("x", 16.).text_color(SOFT).group_hover("close", |s| s.text_color(TEXT)))))
             .child(logo(68.).mb(r(18.))).child(div().display(26.).mb(r(6.)).child(title.to_string())).child(body).child(div().row().gap(r(8.)).mt(r(22.)).children(buttons))
     }
 }

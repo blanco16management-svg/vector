@@ -30,7 +30,7 @@ fn played(g: &Game) -> String {
 
 fn poster(g: &Game, icon_size: f32) -> AnyElement {
     match g.poster.clone() {
-        Some(p) => img(p).size_full().rounded(r(9.)).object_fit(ObjectFit::Cover).into_any_element(),
+        Some(p) => img(p).size_full().rounded(r(CARD - 1.)).object_fit(ObjectFit::Cover).into_any_element(),
         None => div().size_full().row().justify_center().child(icon("gamepad-2", icon_size).text_color(FAINT)).into_any_element(),
     }
 }
@@ -77,9 +77,9 @@ impl Vector {
             let group = SharedString::from(format!("g-{}", g.id));
             let (g1, g2, id) = (g.clone(), g.clone(), g.id.clone());
             div().id(group.clone()).group(group.clone()).role(Role::Button).aria_label(g.name.clone()).tab_index(0).col().min_w_0().on_click(cx.listener(move |me, _, _, cx| me.open_game(&g1, cx)))
-                .child(div().relative().w_full().aspect_ratio(2. / 3.).rounded(r(10.)).overflow_hidden().bg(RAISED).border_1().border_color(LINE).group_hover(group.clone(), |s| s.border_color(fade(TEXT, 0.3)))
+                .child(div().relative().w_full().aspect_ratio(2. / 3.).rounded(r(CARD)).bg(RAISED).border_1().border_color(LINE).group_hover(group.clone(), |s| s.border_color(fade(TEXT, 0.3)))
                     .child(poster(&g, 26.))
-                    .child(div().absolute().top(r(6.)).right(r(6.)).rounded(r(7.)).bg(rgba(0x0e0f11cc)).when(!fav, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
+                    .child(div().absolute().top(r(6.)).right(r(6.)).rounded(r(CONTROL)).bg(rgba(0x0e0f11cc)).when(!fav, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                         .child(icon_button(SharedString::from(format!("fav-{id}")), "star", if fav { "Remove from favourites" } else { "Add to favourites" }).on(act(cx, move |me, cx| { let id = id.clone(); me.set(cx, move |s| if !s.favorites.remove(&id) { s.favorites.insert(id.clone()); }) }))))
                     .child(div().absolute().bottom(r(8.)).left(r(8.)).invisible().group_hover(group.clone(), |s| s.visible()).child(button(SharedString::from(format!("play-{}", g.id)), "Play").primary().icon("play").on(act(cx, move |me, cx| me.play(g2.clone(), cx))))))
                 .child(div().mt(r(8.)).medium().truncate().child(g.name.clone()))
@@ -107,7 +107,7 @@ impl Vector {
         let custom = self.s.custom_games.iter().any(|c| Some(c) == g.exe.as_ref());
         let about = played(&g);
         let head = div().flex().flex_row().gap(r(22.)).mb(r(32.))
-            .child(div().w(r(132.)).h(r(198.)).flex_none().rounded(r(10.)).overflow_hidden().bg(RAISED).border_1().border_color(LINE).child(poster(&g, 30.)))
+            .child(div().w(r(132.)).h(r(198.)).flex_none().rounded(r(CARD)).bg(RAISED).border_1().border_color(LINE).child(poster(&g, 30.)))
             .child(div().col().flex_1().min_w_0().justify_end().pb(r(2.))
                 .child(div().display(26.).child(g.name.clone())).child(div().text_color(SOFT).mt(r(4.)).child(if about == g.launcher { about } else { format!("{}, {}", g.launcher, about.to_lowercase()) }))
                 .child(div().row().gap(r(8.)).mt(r(18.)).child(button("play", "Play").primary().big().icon("play").on(act(cx, move |me, cx| me.play(g1.clone(), cx))))

@@ -87,12 +87,12 @@ impl Vector {
     }
 
     fn stat(&self, id: &'static str, label: &'static str, value: f32, about: String, page_key: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        div().id(id).role(Role::Button).aria_label(format!("{label} {value:.0} percent")).flex_1().min_w_0().col().rounded(r(10.)).border_1().border_color(LINE).bg(RAISED).overflow_hidden().hover(|s| s.border_color(LINE_STRONG))
+        div().id(id).role(Role::Button).aria_label(format!("{label} {value:.0} percent")).flex_1().min_w_0().col().rounded(r(CARD)).border_1().border_color(LINE).bg(RAISED).hover(|s| s.border_color(LINE_STRONG))
             .on_click(cx.listener(|me, _, _, cx| me.open(Page::Monitor, cx)))
             .child(div().col().px(r(14.)).pt(r(12.))
                 .child(div().row().justify_between().child(div().text_color(SOFT).medium().child(label)).child(div().small().text_color(FAINT).num().child(about)))
                 .child(div().num().display(24.).mt(r(2.)).child(format!("{value:.0}%"))))
-            .child(div().h(r(44.)).mt(r(4.)).children(self.hist.get(page_key).map(|h| chart(h, SLOTS, 100., ACCENT_SOFT))))
+            .child(div().h(r(44.)).mt(r(8.)).mx(r(14.)).mb(r(14.)).children(self.hist.get(page_key).map(|h| chart(h, SLOTS, 100., ACCENT_SOFT))))
     }
 
     pub fn home(&mut self, cx: &mut Context<Self>) -> Div {

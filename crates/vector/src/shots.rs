@@ -36,6 +36,10 @@ pub fn run(dir: &str, names: &[String]) {
                     let _ = win.update(cx, |me, w, cx| { if part.contains(&"end") { let h = me.handle(Box::leak(part[0].to_string().into_boxed_str())); h.scroll_to_bottom(); } cx.notify(); w.refresh(); });
                     let _ = cx.update_window(win.into(), |_, w, cx| w.draw(cx).clear(cx));
                 }
+                if part.contains(&"close") {
+                    // Points at the close button, to see its highlight in the window's corner.
+                    let _ = cx.update_window(win.into(), |_, w, cx| { let at = point(w.viewport_size().width - px(10.), px(8.)); w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers: Modifiers::default() }), cx); w.refresh(); w.draw(cx).clear(cx); });
+                }
                 let shot = cx.update_window(win.into(), |_, w, _| w.render_to_image());
                 match shot { Ok(Ok(img)) => { let _ = img.save(dir.join(format!("{}.png", n.replace(':', "-")))); } other => { let _ = std::fs::write(dir.join("error.txt"), format!("{n}: {:?}", other.map(|r| r.map(|_| ())))); } }
             }

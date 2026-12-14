@@ -7,9 +7,9 @@ fn speed(b: f64) -> String { if b < 1000. { "0 KB/s".into() } else { format!("{}
 impl Vector {
     fn graph(&self, title: impl Into<SharedString>, value: String, lines: &[(&'static str, Rgba)], top: Option<f32>, facts: Vec<(&'static str, String)>) -> Div {
         let top = top.unwrap_or_else(|| lines.iter().filter_map(|(k, _)| self.hist.get(k)).flatten().fold(100_000f32, |a, b| a.max(*b)) * 1.15);
-        div().col().min_w_0().rounded(r(10.)).border_1().border_color(LINE).bg(RAISED).overflow_hidden()
+        div().col().min_w_0().rounded(r(CARD)).border_1().border_color(LINE).bg(RAISED)
             .child(div().row().justify_between().gap(r(12.)).px(r(16.)).pt(r(14.)).child(div().medium().text_color(SOFT).truncate().child(title.into())).child(div().num().display(20.).flex_none().child(value)))
-            .child(div().relative().h(r(110.)).mt(r(8.)).children(lines.iter().filter_map(|(k, c)| self.hist.get(k).map(|h| div().absolute().inset_0().child(chart(h, SLOTS, top, *c))))))
+            .child(div().relative().h(r(110.)).mx(r(16.)).mt(r(8.)).mb(r(14.)).children(lines.iter().filter_map(|(k, c)| self.hist.get(k).map(|h| div().absolute().inset_0().child(chart(h, SLOTS, top, *c))))))
             .child(div().row().flex_wrap().gap_x(r(20.)).px(r(16.)).py(r(10.)).border_t_1().border_color(LINE).small().children(facts.into_iter().map(|(k, v)| div().row().gap(r(6.)).child(div().text_color(FAINT).child(k)).child(div().num().text_color(SOFT).child(v)))))
     }
 
