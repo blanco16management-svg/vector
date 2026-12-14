@@ -39,7 +39,8 @@ impl Vector {
                     .child(switch(id, t.title, is_on, pick(cx, move |me, on, cx| me.set_tweak(id, on, cx))))
             }).collect();
             let total = rows.len();
-            page = page.child(section_with(area.name(), div().num().small().text_color(FAINT).child(format!("{on} of {total} on"))).children(rows));
+            page = page.child(section_with(area.name(), div().num().small().text_color(FAINT).child(format!("{on} of {total} on"))).children(rows)
+                .when(area == Area::Browsers, |d| d.child(div().pt(r(10.)).small().text_color(FAINT).child("While any of these is on, your browser's menu says it's managed by your organization. That's Vector, and it goes away when you turn them off."))));
         }
         if !hidden.is_empty() {
             page = page.child(section("Not needed on this PC").children(hidden.into_iter().map(|t| div().row().justify_between().gap(r(20.)).min_h(r(40.)).border_t_1().border_color(LINE).text_color(FAINT).child(t.title).child(div().small().text_right().child(t.unavailable_reason())))));

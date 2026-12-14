@@ -122,7 +122,24 @@ pub fn delete(path: &str, name: &str) -> Result<()> {
     let Some(key) = open(path, KEY_SET_VALUE)? else { return Ok(()) };
     match key.delete_value(name) {
         Err(e) if e.kind() != NotFound => Err(e).with_context(|| format!("Can't remove {path}\\{name}")),
-        _ => Ok(()),
+        _ => {
+            tidy_policies(path);
+            Ok(())
+        }
+    }
+}
+
+/// Policy keys only exist to hold policies. Empty ones go, so undo leaves nothing behind.
+fn tidy_policies(path: &str) {
+    let Some(root) = path.to_ascii_lowercase().find(r"\policies\").map(|at| at + r"\policies".len()) else { return };
+    let mut path = path;
+    while path.len() > root {
+        let empty = open(path, KEY_READ).ok().flatten().is_some_and(|k| k.query_info().is_ok_and(|i| i.sub_keys == 0 && i.values == 0));
+        let Ok((hive, sub)) = split(path) else { return };
+        if !empty || hive.delete_subkey_with_flags(sub, KEY_WOW64_64KEY).is_err() {
+            return;
+        }
+        path = path.rsplit_once('\\').map_or("", |p| p.0);
     }
 }
 
@@ -208,6 +225,25 @@ pub(crate) mod tests {
         delete(&key.0, "x").unwrap();
         assert_eq!(read(&key.0, "x").unwrap(), None);
         assert_eq!(read(&format!("{}\\nope", key.0), "x").unwrap(), None);
+    }
+
+    #[test]
+    fn empty_policy_keys_go_and_others_stay() {
+        let key = TestKey::new("policy");
+        let at = |s: &str| format!(r"{}\{s}", key.0);
+        for (path, name) in [(r"Policies\Maker\App", "a"), (r"Policies\Maker\App", "b"), (r"Policies\Other\App\Deep", "c"), (r"Policies\Other", "d"), ("Plain", "e")] {
+            set(&at(path), name, &Value::Dword(1)).unwrap();
+        }
+        delete(&at(r"Policies\Maker\App"), "a").unwrap();
+        assert!(key_exists(&at(r"Policies\Maker\App")));
+        delete(&at(r"Policies\Maker\App"), "b").unwrap();
+        assert!(!key_exists(&at(r"Policies\Maker")) && key_exists(&at("Policies")));
+        delete(&at(r"Policies\Other\App\Deep"), "c").unwrap();
+        assert!(!key_exists(&at(r"Policies\Other\App")) && dword(&at(r"Policies\Other"), "d") == Some(1));
+        delete(&at(r"Policies\Other"), "d").unwrap();
+        assert!(!key_exists(&at(r"Policies\Other")) && key_exists(&at("Policies")));
+        delete(&at("Plain"), "e").unwrap();
+        assert!(key_exists(&at("Plain")));
     }
 
     #[test]

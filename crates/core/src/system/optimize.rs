@@ -57,8 +57,10 @@ pub struct Report {
 }
 
 /// You may have changed these on purpose (security, and how things look and feel), so they are never put back by themselves.
-const NEVER_REPAIR: [&str; 8] =
-    ["fast-dns", "vbs-off", "defender-games", "mouse-accel-off", "keyboard-fast", "transparency-off", "reduce-animations", "snappy-menus"];
+const NEVER_REPAIR: [&str; 14] = [
+    "fast-dns", "vbs-off", "defender-games", "mouse-accel-off", "keyboard-fast", "transparency-off", "reduce-animations", "snappy-menus",
+    "screen-hz", "explorer-fast", "big-folders", "lock-screen-off", "sound-duck-off", "real-shutdown",
+];
 
 /// Checks every tweak, four at a time.
 pub fn scan() -> Scan {

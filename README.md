@@ -21,6 +21,8 @@ Free and open source. Windows 10 and 11, 64-bit. 12 MB.
 ## What it does
 
 - **One button.** Vector checks your PC and turns on the improvements that fit it. Pick Safe, Balanced or Maximum, or switch single things yourself.
+- **The feel of Windows.** File Explorer and big folders open faster, your screen runs at its highest refresh rate, scans and data gathering stay out of the way, and shutting down really shuts down.
+- **Your browser.** Brave, Chrome, Edge and Vivaldi stop when you close them, put unused tabs to sleep, and lose the extras you don't use.
 - **A quiet engine.** The app you're using goes first and busy background apps get less. It used about 4 MB of memory when we measured it at rest. Set it to always, only while gaming, or off.
 - **Games.** Finds your games from Steam, Epic, Xbox, GOG, Battle.net, EA, Ubisoft, Riot and Roblox. Each can have its own settings, and they go back when you stop playing.
 - **Overlay.** Frame rate, lows and temperatures in a small pill. It stays hidden in games with anti-cheat unless you turn it on.
@@ -46,6 +48,7 @@ Vector needs administrator rights, because most of what it improves are Windows 
 
 - Vector doesn't inject anything into games, read their memory or install drivers.
 - The frame rate cap needs an NVIDIA card. Everything that doesn't fit your PC is hidden.
+- Browsers are set through their official policies, so their menu says "Managed by your organization" while one of those switches is on. Your secure DNS choice is kept, and your browser's own files are never changed.
 - The only thing it fetches by itself is the latest version number from GitHub, and you can turn that off. It has no account, ads or tracking.
 - Changed settings are saved in `C:\ProgramData\Vector` so they can be undone.
 

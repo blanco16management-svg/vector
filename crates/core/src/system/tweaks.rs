@@ -2,9 +2,10 @@
 //! Ids never change: undo records from older versions are found by them.
 use super::{
     backup::{self, Data},
-    games, hw, net, nvidia, power,
+    browsers::{self, BRAVE, CHROME, EDGE},
+    display, games, hw, net, nvidia, power,
     reg::{self, Value},
-    shell, svc,
+    shell, svc, tasks,
 };
 use crate::settings::Level::{self, Balanced, Max, Safe};
 use anyhow::{Context, Result, ensure};
@@ -23,6 +24,8 @@ use windows::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Area {
     Performance,
+    Feel,
+    Browsers,
     Graphics,
     Power,
     Memory,
@@ -32,11 +35,13 @@ pub enum Area {
 }
 
 impl Area {
-    pub const ALL: [Area; 7] = [Area::Performance, Area::Graphics, Area::Power, Area::Memory, Area::Network, Area::Privacy, Area::Quiet];
+    pub const ALL: [Area; 9] = [Area::Performance, Area::Feel, Area::Browsers, Area::Graphics, Area::Power, Area::Memory, Area::Network, Area::Privacy, Area::Quiet];
 
     pub fn name(self) -> &'static str {
         match self {
             Area::Performance => "Performance",
+            Area::Feel => "Windows feel",
+            Area::Browsers => "Browsers",
             Area::Graphics => "Graphics",
             Area::Power => "Power",
             Area::Memory => "Memory and storage",
@@ -191,6 +196,10 @@ impl Tweak {
         self.security = true;
         self
     }
+    const fn battery(mut self) -> Tweak {
+        self.battery = true;
+        self
+    }
     const fn only(mut self, gate: fn() -> bool, why: &'static str) -> Tweak {
         self.gate = gate;
         self.why = why;
@@ -239,6 +248,10 @@ const DEVICE_GUARD_POLICY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Dev
 const DESKTOP: &str = r"HKCU\Control Panel\Desktop";
 const MOUSE: &str = r"HKCU\Control Panel\Mouse";
 const KEYBOARD: &str = r"HKCU\Control Panel\Keyboard";
+const SESSION_POWER: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power";
+const EXPLORER_HOME: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer";
+const ALL_FOLDERS: &str = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell";
+const WINDOWS_AI: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI";
 
 const NEEDS_11: &str = "Needs Windows 11";
 const OFFLINE: &str = "No network connected";
@@ -300,6 +313,79 @@ static ALL: &[Tweak] = &[
         "Games load with less disk work because Windows Security no longer checks their folders. Anything harmful in those folders would go unnoticed.",
         custom(|| backup::extra(DEFENDER).is_some(), defender_apply, defender_revert, |d| d.extra.contains_key(DEFENDER)))
         .security().only(|| svc::running("WinDefend") == Some(true) && !game_folders().is_empty(), "Needs Windows Security and at least one installed game"),
+    Tweak::new("defender-calm", Area::Performance, Balanced, "Virus scans stay in the background",
+        "Planned scans give way to what you're doing and use less of the processor. You're just as protected, but a full scan takes longer.",
+        custom(calm_on, calm_apply, calm_revert, |d| d.extra.contains_key(CALM_SCANS)))
+        .only(|| svc::running("WinDefend") == Some(true), "Needs Windows Security"),
+    Tweak::new("background-checks-off", Area::Performance, Balanced, "No sudden work in the background",
+        "Windows regularly goes through your apps and drivers and collects how you use the PC, which can keep the processor busy for minutes. Updates still work as usual.",
+        custom(|| tasks::states(&GATHERING).iter().all(|t| !t.1), gathering_off, gathering_back, |d| d.extra.contains_key(TASKS)))
+        .only(|| !tasks::states(&GATHERING).is_empty(), "These jobs aren't on this PC"),
+    Tweak::new("real-shutdown", Area::Performance, Balanced, "A real shutdown every time",
+        "Windows normally saves part of itself when you shut down and loads it again, so small problems can live on for weeks. Now every start is fresh, but takes a few seconds longer.",
+        registry(|| vec![num_or(SESSION_POWER, "HiberbootEnabled", 0, 1)])).only(fast_startup_possible, "This PC already shuts down completely"),
+
+    // ---------- Windows feel ----------
+    Tweak::new("screen-hz", Area::Feel, Balanced, "Screen at its highest refresh rate",
+        "Fast screens often run at 60 Hz without anyone noticing. A higher rate makes everything move smoother. Vector asks if the picture looks right, and goes back if you don't answer.",
+        custom(display::at_best_rate, display::best_rate, display::revert_rate, |d| d.extras(display::RATE).next().is_some())).battery()
+        .only(display::has_rate_choice, "Your screen only has one refresh rate"),
+    Tweak::new("explorer-fast", Area::Feel, Balanced, "File Explorer opens faster",
+        "Opens on This PC instead of Home, and newer versions of Windows keep a window ready. Home also stops looking for your files in the cloud.",
+        registry_then(|| vec![num_or(EXPLORER, "LaunchTo", 1, 2), num(EXPLORER, "ShouldPrelaunchFileExplorer", 1), num(EXPLORER_HOME, "ShowCloudFilesInQuickAccess", 0)], announce)).sign_out(),
+    Tweak::new("big-folders", Area::Feel, Balanced, "Big folders open right away",
+        "Windows looks through the files in a folder to guess what it's for. Skipping that makes big folders like Downloads open faster, and new folders all start out as the same plain list.",
+        registry(|| vec![Set { path: ALL_FOLDERS.into(), name: "FolderType", value: Value::Str("NotSpecified".into()), default: None }])).sign_out(),
+    Tweak::new("lock-screen-off", Area::Feel, Balanced, "Straight to sign-in",
+        "Skips the lock screen picture, so you can type your PIN or password right away. The picture behind it is no longer blurred.",
+        registry(|| vec![
+            num(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization", "NoLockScreen", 1),
+            num(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System", "DisableAcrylicBackgroundOnLogon", 1),
+        ])),
+    Tweak::new("sound-duck-off", Area::Feel, Balanced, "Calls don't turn down other sound",
+        "Windows lowers games and music while you're in a call. Now everything keeps the volume you chose.",
+        registry(|| vec![num(r"HKCU\Software\Microsoft\Multimedia\Audio", "UserDuckingPreference", 3)])),
+
+    // ---------- Browsers ----------
+    Tweak::new("browser-close", Area::Browsers, Balanced, "Browsers stop when you close them",
+        "Browsers can keep running unseen, and Edge even starts with Windows. This frees the memory, but sites can only notify you while the browser is open.",
+        registry_then(|| {
+            let mut v: Vec<Set> = browsers::installed().map(|b| num(b.key, "BackgroundModeEnabled", 0)).collect();
+            if EDGE.installed() {
+                v.push(num(EDGE.key, "StartupBoostEnabled", 0));
+            }
+            v
+        }, browsers::keep_secure_dns)).only(any_browser, NO_BROWSER),
+    Tweak::new("browser-tabs", Area::Browsers, Balanced, "Unused tabs go to sleep",
+        "Tabs you haven't used for a while free their memory, and load again when you click them. Tabs that play sound or hold unsaved text stay awake.",
+        registry_then(|| {
+            browsers::installed().flat_map(|b| if b.key == EDGE.key {
+                [num(b.key, "SleepingTabsEnabled", 1), num(b.key, "SleepingTabsTimeout", 3600)]
+            } else {
+                [num(b.key, "HighEfficiencyModeEnabled", 1), num(b.key, "MemorySaverModeSavings", 1)]
+            }).collect()
+        }, browsers::keep_secure_dns)).only(any_browser, NO_BROWSER),
+    Tweak::new("browser-ai-off", Area::Browsers, Balanced, "No AI extras in browsers",
+        "Turns off Brave's Leo chat and the AI it runs on your PC, and stops Chrome and Edge from downloading a large AI model.",
+        registry_then(|| {
+            let mut v = vec![];
+            if BRAVE.installed() {
+                v.extend(["BraveAIChatEnabled", "BraveLocalAIEnabled"].map(|n| num(BRAVE.key, n, 0)));
+            }
+            v.extend([CHROME, EDGE].iter().filter(|b| b.installed()).map(|b| num(b.key, "GenAILocalFoundationalModelSettings", 1)));
+            v
+        }, browsers::keep_secure_dns)).only(|| [BRAVE, CHROME, EDGE].iter().any(|b| b.installed()), "Brave, Chrome and Edge aren't installed"),
+    Tweak::new("brave-crypto-off", Area::Browsers, Balanced, "Brave without Rewards and Wallet",
+        "Takes away Brave's crypto parts. Nothing is deleted, and Vector only offers this if you don't use them.",
+        registry_then(|| ["BraveRewardsDisabled", "BraveWalletDisabled"].map(|n| num(BRAVE.key, n, 1)).into(), browsers::keep_secure_dns))
+        .only(|| BRAVE.installed() && !browsers::brave_crypto_used(), "Brave isn't installed, or you use its Wallet or Rewards"),
+    Tweak::new("brave-reports-off", Area::Browsers, Safe, "Brave sends no usage reports",
+        "Stops the daily ping, the anonymous statistics and the pages Brave can collect for its search engine. Updates still work.",
+        registry_then(|| ["BraveStatsPingEnabled", "BraveP3AEnabled", "BraveWebDiscoveryEnabled"].map(|n| num(BRAVE.key, n, 0)).into(), browsers::keep_secure_dns))
+        .only(|| BRAVE.installed(), NO_BRAVE),
+    Tweak::new("brave-preload", Area::Browsers, Balanced, "Brave loads pages in advance",
+        "Likely pages are ready before you click them. Brave leaves this off for privacy, because those sites can then notice you before you visit them.",
+        registry_then(|| vec![num(BRAVE.key, "NetworkPredictionOptions", 0)], browsers::keep_secure_dns)).optional().only(|| BRAVE.installed(), NO_BRAVE),
 
     // ---------- Graphics ----------
     Tweak::new("hags", Area::Graphics, Balanced, "Graphics card schedules its own work",
@@ -340,12 +426,9 @@ static ALL: &[Tweak] = &[
     Tweak::new("power-plan", Area::Power, Safe, "Vector power plan",
         "Fast and responsive on the charger, and easy on the battery when unplugged.",
         custom(power::plan_active, power::apply_plan, power::revert_plan, |d| d.extra.contains_key("power.prev") || power::plan_exists())),
-    Tweak {
-        battery: true,
-        ..Tweak::new("power-throttling-off", Area::Power, Max, "Background apps at full speed",
-            "Windows slows down apps in the background to save power. Turn this on if voice chat or recording stutters next to a game. Uses more battery and works after a restart.",
-            registry(|| vec![num(r"HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling", "PowerThrottlingOff", 1)])).optional().restart()
-    },
+    Tweak::new("power-throttling-off", Area::Power, Max, "Background apps at full speed",
+        "Windows slows down apps in the background to save power. Turn this on if voice chat or recording stutters next to a game. Uses more battery and works after a restart.",
+        registry(|| vec![num(r"HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling", "PowerThrottlingOff", 1)])).optional().restart().battery(),
 
     // ---------- Memory and storage ----------
     Tweak::new("background-apps-off", Area::Memory, Balanced, "Store apps stop when you close them",
@@ -428,8 +511,26 @@ static ALL: &[Tweak] = &[
             num(r"HKCU\Software\Policies\Microsoft\Windows\Explorer", "DisableSearchBoxSuggestions", 1),
             num(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Search", "BingSearchEnabled", 0),
         ])).sign_out(),
+    Tweak::new("windows-ai-off", Area::Privacy, Balanced, "No AI looking at your screen",
+        "Turns off Recall, which saves pictures of what you do, and Click to Do, which reads what's on the screen. Only newer PCs have them.",
+        registry(|| vec![num(WINDOWS_AI, "DisableAIDataAnalysis", 1), num(WINDOWS_AI, "DisableClickToDo", 1)])).sign_out()
+        .only(|| hw::windows_11() && !recall_used(), "Needs Windows 11. If you use Recall, delete its pictures in Settings first"),
+    Tweak::new("maker-reports-off", Area::Privacy, Balanced, "No reports to the PC maker",
+        "HP, Dell and Intel tools can collect how your PC is used. Stopping them frees some memory. The maker's support app may show less about your PC.",
+        registry_then(|| disabled(&MAKER), || follow_start_type(&MAKER))).only(|| !disabled(&MAKER).is_empty(), "No such tools on this PC"),
 
     // ---------- Fewer interruptions ----------
+    Tweak::new("search-highlights-off", Area::Quiet, Safe, "A calm search box",
+        "Removes the daily pictures, quizzes and news from Windows search.",
+        registry_then(|| vec![num(r"HKCU\Software\Microsoft\Windows\CurrentVersion\SearchSettings", "IsDynamicSearchBoxEnabled", 0)], announce)),
+    Tweak::new("nudges-off", Area::Quiet, Safe, "No nagging about your account",
+        "Stops reminders to back up, sign in and subscribe in Start, Settings and File Explorer, and questions about what you think of Windows.",
+        registry_then(|| vec![
+            num(EXPLORER, "Start_AccountNotifications", 0),
+            num(EXPLORER, "ShowSyncProviderNotifications", 0),
+            num(r"HKCU\Software\Microsoft\Windows\CurrentVersion\SystemSettings\AccountNotifications", "EnableAccountNotifications", 0),
+            num(r"HKCU\Software\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod", 0),
+        ], announce)),
     Tweak::new("ads-off", Area::Quiet, Safe, "No suggested apps or ads",
         "Removes recommendations from Start and the lock screen, and stops apps from installing themselves.",
         registry_then(|| {
@@ -484,6 +585,11 @@ const UNUSED: [Service; 4] = [("MapsBroker", 2), ("TrkWks", 2), ("PcaSvc", 2), (
 const SYSMAIN: [Service; 1] = [("SysMain", 2)];
 const SPOOLER: [Service; 1] = [("Spooler", 2)];
 const TRACKING: [Service; 2] = [("DiagTrack", 2), ("dmwappushservice", 3)];
+/// Only services whose one job is collecting data. Anything that also runs hotkeys, sound or fans is left out on purpose.
+const MAKER: [Service; 6] = [
+    ("HpTouchpointAnalyticsService", 2), ("DDVDataCollector", 2), ("DDVRulesProcessor", 2), ("DDVCollectorSvcApi", 2),
+    ("ESRV_SVC_QUEENCREEK", 2), ("SystemUsageReportSvc_QUEENCREEK", 2),
+];
 const DISABLED: u32 = 4;
 
 fn service_key(name: &str) -> String {
@@ -504,6 +610,61 @@ fn follow_start_type(services: &[Service]) {
             _ => Ok(()),
         };
     }
+}
+
+// ---------- Scheduled tasks ----------
+
+/// Extra in the undo data: the tasks Vector switched off, joined with "|".
+const TASKS: &str = "tasks.gathering";
+const GATHERING: [&str; 7] = [
+    r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser",
+    r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp",
+    r"\Microsoft\Windows\Application Experience\ProgramDataUpdater",
+    r"\Microsoft\Windows\Customer Experience Improvement Program\Consolidator",
+    r"\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip",
+    r"\Microsoft\Windows\Feedback\Siuf\DmClient",
+    r"\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload",
+];
+
+fn gathering_off() -> Result<()> {
+    let on: Vec<&str> = tasks::states(&GATHERING).into_iter().filter(|t| t.1).map(|t| t.0).collect();
+    backup::update(|d| {
+        let mut all = on.clone();
+        let old = d.extra.get(TASKS).cloned().unwrap_or_default();
+        all.extend(old.split('|').filter(|s| !s.is_empty() && !on.contains(s)));
+        d.extra.insert(TASKS.into(), all.join("|"));
+        Ok(())
+    })?;
+    tasks::set(on, false)
+}
+
+fn gathering_back() -> Result<()> {
+    match backup::extra(TASKS) {
+        Some(list) => tasks::set(list.split('|').filter(|s| !s.is_empty()), true)?,
+        None => tasks::set(GATHERING, true)?,
+    }
+    backup::remove_extra(TASKS)
+}
+
+// ---------- What fits this PC ----------
+
+const NO_BROWSER: &str = "No supported browser found";
+const NO_BRAVE: &str = "Brave isn't installed";
+
+fn any_browser() -> bool {
+    browsers::installed().next().is_some()
+}
+
+/// Fast startup saves Windows with the same file as hibernation, so it can't exist without it.
+fn fast_startup_possible() -> bool {
+    const POWER: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Power";
+    reg::dword(POWER, "HibernateEnabled").or_else(|| reg::dword(POWER, "HibernateEnabledDefault")) != Some(0)
+}
+
+/// Someone who has Recall pictures chose that, and turning it off would delete them for good.
+fn recall_used() -> bool {
+    let dir = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join(r"CoreAIPlatform.00\UKP"));
+    dir.and_then(|d| std::fs::read_dir(d).ok()).is_some_and(|mut d| d.next().is_some())
 }
 
 // ---------- DirectX switches: several share one "a=1;b=2;" value ----------
@@ -680,6 +841,38 @@ fn defender_revert() -> Result<()> {
     backup::remove_extra(DEFENDER)
 }
 
+/// Extra in the undo data: "low priority,most processor use in percent" as it was.
+const CALM_SCANS: &str = "defender.scans";
+const CALM_LOAD: u32 = 30;
+
+fn scan_settings() -> Option<(u32, u32)> {
+    let ask = |what| hw::wmi_number(r"root\Microsoft\Windows\Defender", "SELECT * FROM MSFT_MpPreference", what);
+    Some((ask("EnableLowCpuPriority")?, ask("ScanAvgCPULoadFactor")?))
+}
+
+fn calm_on() -> bool {
+    // 0 means no limit at all.
+    scan_settings().is_some_and(|(low, load)| low != 0 && (1..=CALM_LOAD).contains(&load))
+}
+
+fn set_scans(low: bool, load: u32) -> Result<()> {
+    let script = format!("Set-MpPreference -EnableLowCpuPriority ${low} -ScanAvgCPULoadFactor {load}");
+    shell::powershell(&script, DEFENDER_WAIT).map(drop).context("Windows Security refused the change")
+}
+
+fn calm_apply() -> Result<()> {
+    let (low, load) = scan_settings().context("Windows Security didn't answer")?;
+    backup::set_extra_once(CALM_SCANS, &format!("{low},{load}"))?;
+    set_scans(true, if load == 0 { CALM_LOAD } else { load.min(CALM_LOAD) })
+}
+
+fn calm_revert() -> Result<()> {
+    let saved = backup::extra(CALM_SCANS);
+    let (low, load) = saved.as_deref().and_then(|s| s.split_once(',')).map_or((false, 50), |(low, load)| (low != "0", load.parse().unwrap_or(50)));
+    set_scans(low, load)?;
+    backup::remove_extra(CALM_SCANS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{super::reg::tests::TestKey, super::testing, *};
@@ -689,7 +882,9 @@ mod tests {
         let ids = "game-mode game-dvr-off hags windowed-opt mmcss-games timer-res vbs-off defender-games mouse-accel-off power-plan power-throttling-off \
             background-apps-off nvidia-profile games-gpu reduce-animations snappy-menus startup-delay-off transparency-off vrr-windowed mpo-off fse-classic wifi-tune \
             net-throttle-off nagle-off delivery-opt-off tcp-tune fast-dns telemetry-off ads-id-off activity-off ads-off widgets-off copilot-off bing-search-off \
-            svc-unused sysmain-off spooler-off paging-exec ntfs-lastaccess ntfs-8dot3 ssd-trim shortcut-popups-off tips-off update-restart-off keyboard-fast";
+            svc-unused sysmain-off spooler-off paging-exec ntfs-lastaccess ntfs-8dot3 ssd-trim shortcut-popups-off tips-off update-restart-off keyboard-fast \
+            defender-calm background-checks-off real-shutdown screen-hz explorer-fast big-folders lock-screen-off sound-duck-off browser-close browser-tabs \
+            browser-ai-off brave-crypto-off brave-reports-off brave-preload windows-ai-off maker-reports-off search-highlights-off nudges-off";
         for id in ids.split_whitespace() {
             assert_eq!(all().iter().filter(|t| t.id == id).count(), 1, "{id}");
         }

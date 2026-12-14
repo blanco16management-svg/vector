@@ -1,15 +1,17 @@
 //! Screen modes and stretched resolutions, with any graphics card. The switch is a temporary display mode,
 //! which Windows puts back by itself if Vector ever crashes.
+use super::{backup, shell::from_wide};
 use anyhow::{bail, ensure, Context, Result};
 use windows::{
     core::{HSTRING, PCWSTR},
     Win32::{
+        Devices::Display::*,
         Foundation::HWND,
         Graphics::Gdi::*,
+        System::RemoteDesktop::{WTSSendMessageW, WTS_CURRENT_SESSION},
+        UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_RESULT},
     },
 };
-
-use super::shell::from_wide;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mode {
@@ -114,9 +116,159 @@ pub fn device_for(hwnd: isize) -> Option<String> {
     unsafe { GetMonitorInfoW(MonitorFromWindow(HWND(hwnd as _), nearest), &mut info.monitorInfo) }.as_bool().then(|| from_wide(&info.szDevice))
 }
 
+// ---------- Highest refresh rate ----------
+
+#[derive(Clone, Debug, PartialEq)]
+struct Screen {
+    device: String,
+    now: u32,
+    /// What it can do at the size it has now.
+    lowest: u32,
+    best: u32,
+}
+
+impl Screen {
+    /// 59 and 60, or 143 and 144, are the same rate written in two ways.
+    fn slow(&self) -> bool {
+        self.now + 1 < self.best
+    }
+    fn has_choice(&self) -> bool {
+        self.lowest + 1 < self.best
+    }
+}
+
+/// Every screen that shows the desktop, except those where Windows picks the rate itself from moment to moment.
+fn screens() -> Vec<Screen> {
+    let dynamic = dynamic_screens();
+    let device = |i| {
+        let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        unsafe { EnumDisplayDevicesW(PCWSTR::null(), i, &mut d, 0) }.as_bool().then_some(d)
+    };
+    let shown = (0..).map_while(device).filter(|d| d.StateFlags.contains(DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && !d.StateFlags.contains(DISPLAY_DEVICE_MIRRORING_DRIVER));
+    shown.map(|d| from_wide(&d.DeviceName)).filter(|d| !dynamic.contains(d)).filter_map(|device| {
+        let current = settings(Some(&device), ENUM_CURRENT_SETTINGS)?;
+        let interlaced = |d: &DEVMODEW| unsafe { d.Anonymous2.dmDisplayFlags } & 2 != 0; // DM_INTERLACED
+        let rates: Vec<u32> = all(Some(&device)).filter(|d| size(d) == size(&current) && !interlaced(d)).map(|d| d.dmDisplayFrequency).filter(|hz| (24..=1000).contains(hz)).collect();
+        Some(Screen { now: current.dmDisplayFrequency, lowest: *rates.iter().min()?, best: *rates.iter().max()?, device })
+    }).collect()
+}
+
+/// Screens with Windows 11's "Dynamic" refresh rate.
+fn dynamic_screens() -> Vec<String> {
+    const VIRTUAL_REFRESH_RATE_AWARE: u32 = 0x40; // refused by Windows 10, which doesn't have it
+    const BOOSTED: u32 = 0x10;
+    let flags = QUERY_DISPLAY_CONFIG_FLAGS(QDC_ONLY_ACTIVE_PATHS.0 | VIRTUAL_REFRESH_RATE_AWARE);
+    let (mut paths, mut modes) = (0, 0);
+    if unsafe { GetDisplayConfigBufferSizes(flags, &mut paths, &mut modes) }.is_err() {
+        return vec![];
+    }
+    let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+    let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+    if unsafe { QueryDisplayConfig(flags, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None) }.is_err() {
+        return vec![];
+    }
+    path.iter().take(paths as usize).filter(|p| p.flags & BOOSTED != 0).filter_map(|p| {
+        let header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+            size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+            adapterId: p.sourceInfo.adapterId,
+            id: p.sourceInfo.id,
+        };
+        let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME { header, ..Default::default() };
+        (unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } == 0).then(|| from_wide(&name.viewGdiDeviceName))
+    }).collect()
+}
+
+/// `save` keeps it after a restart. Without it, a restart alone brings the old picture back.
+fn set_rate(device: &str, hz: u32, save: bool) -> Result<()> {
+    change_rate(device, hz, CDS_TEST)?;
+    change_rate(device, hz, if save { CDS_UPDATEREGISTRY } else { CDS_TYPE(0) })
+}
+
+fn change_rate(device: &str, hz: u32, how: CDS_TYPE) -> Result<()> {
+    let mut dm = settings(Some(device), ENUM_CURRENT_SETTINGS).context("Windows doesn't know this screen")?;
+    dm.dmDisplayFrequency = hz;
+    dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    let r = unsafe { ChangeDisplaySettingsExW(&HSTRING::from(device), Some(&dm), None, how, None) };
+    ensure!(r == DISP_CHANGE_SUCCESSFUL, "Windows refused {hz} Hz (code {})", r.0);
+    Ok(())
+}
+
+/// Windows' own question box. No answer within 15 seconds means no, because the screen may be black.
+fn looks_right(hz: u32) -> bool {
+    let title = "Vector";
+    let text = format!("Your screen now runs at {hz} Hz. Does the picture look right?\n\nWithout an answer, the old setting comes back in 15 seconds.");
+    let bytes = |s: &str| s.encode_utf16().count() as u32 * 2;
+    let mut answer = MESSAGEBOX_RESULT::default();
+    let style = MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND;
+    unsafe { WTSSendMessageW(None, WTS_CURRENT_SESSION, &HSTRING::from(title), bytes(title), &HSTRING::from(&text), bytes(&text), style, 15, &mut answer, true) }.is_ok() && answer == IDYES
+}
+
+pub fn has_rate_choice() -> bool {
+    screens().iter().any(Screen::has_choice)
+}
+
+pub fn at_best_rate() -> bool {
+    !screens().iter().any(Screen::slow)
+}
+
+/// Extra in the undo data, followed by the screen's name: the refresh rate it had.
+pub const RATE: &str = "hz.";
+
+pub fn best_rate() -> Result<()> {
+    let slow: Vec<Screen> = screens().into_iter().filter(Screen::slow).collect();
+    let back = || slow.iter().for_each(|s| drop(set_rate(&s.device, s.now, false)));
+    if let Err(e) = slow.iter().try_for_each(|s| set_rate(&s.device, s.best, false)) {
+        back();
+        return Err(e);
+    }
+    let Some(hz) = slow.iter().map(|s| s.best).max() else { return Ok(()) };
+    if !looks_right(hz) {
+        back();
+        bail!("You didn't confirm the picture, so the old refresh rate is back");
+    }
+    backup::update(|d| {
+        slow.iter().for_each(|s| d.set_once(&format!("{RATE}{}", s.device), &s.now.to_string()));
+        Ok(())
+    })?;
+    slow.iter().try_for_each(|s| set_rate(&s.device, s.best, true))
+}
+
+pub fn revert_rate() -> Result<()> {
+    let data = backup::view();
+    let now = screens();
+    for (key, hz) in data.extras(RATE) {
+        // A screen that isn't connected any more has nothing to put back.
+        if let (Some(s), Ok(hz)) = (now.iter().find(|s| key[RATE.len()..] == s.device), hz.parse()) && s.now != hz {
+            set_rate(&s.device, hz, true)?;
+        }
+    }
+    backup::update(|d| {
+        d.extra.retain(|k, _| !k.starts_with(RATE));
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_rates() {
+        let s = |now, lowest, best| Screen { device: String::new(), now, lowest, best };
+        assert!(s(60, 60, 144).slow() && s(60, 60, 144).has_choice());
+        assert!(!s(143, 60, 144).slow() && !s(144, 60, 144).slow());
+        assert!(!s(59, 59, 60).slow() && !s(59, 59, 60).has_choice());
+        // The real screens here: Windows is only asked whether it would work, nothing changes.
+        for s in screens() {
+            assert!(s.lowest <= s.best && s.device.starts_with(r"\\.\"), "{s:?}");
+            println!("{s:?}");
+            for hz in [s.lowest, s.best] {
+                change_rate(&s.device, hz, CDS_TEST).unwrap();
+            }
+            assert!(change_rate(&s.device, 999, CDS_TEST).is_err());
+        }
+    }
 
     #[test]
     fn sizes() {

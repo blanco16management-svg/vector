@@ -1,6 +1,7 @@
 //! Windows tweaks, games, network, graphics driver, tools.
 pub mod apps;
 pub mod backup;
+pub mod browsers;
 pub mod cleaner;
 pub mod cores;
 pub mod display;
@@ -15,6 +16,7 @@ pub mod reg;
 pub mod shell;
 pub mod startup;
 pub mod svc;
+mod tasks;
 pub mod tweaks;
 mod vdf;
 
